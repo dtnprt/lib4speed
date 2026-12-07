@@ -1,4 +1,5 @@
 #include "sound.h"
+#include "physics/original_data.h"
 
 #include <SDL3/SDL.h>
 
@@ -19,7 +20,7 @@ bool SoundEngine::init()
     SDL_AudioSpec spec;
     SDL_zero(spec);
     spec.format = SDL_AUDIO_F32;
-    spec.channels = 1;
+    spec.channels = 2;
     spec.freq = kRate;
     m_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &SoundEngine::callback, this);
     if (!m_stream)
@@ -36,23 +37,74 @@ void SoundEngine::shutdown()
     if (m_stream) { SDL_DestroyAudioStream(m_stream); m_stream = nullptr; }
 }
 
-void SoundEngine::set(const SoundParams& p)
+bool SoundEngine::loadCar(const std::string& carDir)
+{
+    auto bank = std::make_shared<SoundBank>();
+    if (!bank->load(readFromViv(carDir + "/car.viv", "car.bnk")) || bank->sounds.size() < 2 || bank->sounds[0].zones.empty() || bank->sounds[1].zones.empty())
+    {
+        SDL_Log("sound: no engine samples in %s/car.viv, synthesised engine", carDir.c_str());
+        return false;
+    }
+    std::vector<Voice> voices;
+    for (int layer = 0; layer < 2; ++layer)   // = sample 0 (on the throttle), = sample 1 (off)
+        for (const SoundZone& z : bank->sounds[size_t(layer)].zones) voices.push_back({&z, 0.0, layer});
+    if (m_stream) SDL_LockAudioStream(m_stream);
+    m_bank = bank;
+    m_voices = std::move(voices);
+    if (m_stream) SDL_UnlockAudioStream(m_stream);
+    return true;
+}
+
+void SoundEngine::set(const SoundParams& p, float dt)
 {
     m_rpm = p.rpm; m_redline = std::max(1000.f, p.redline); m_throttle = p.throttle; m_speed = p.speed; m_slide = p.tyreSlide;
     m_master = p.master; m_cyl = p.cylinders; m_air = p.airborne;
     if (p.impact > 0.f) m_impactPending = std::max(m_impactPending.load(), p.impact);
+    // the engine voice, at the game's tick rate
+    m_tickClock += std::min(dt, 0.25f);
+    while (m_tickClock >= 1.f / 64.f)
+    {
+        m_tickClock -= 1.f / 64.f;
+        int range = int(p.redline) + 2000;   // car+0x528 -> +0x1c4 (redline) + 2000
+        if (p.airTicks > 5) range -= 500;    // in the air the pitch climbs higher
+        const int param = int(std::max(0.f, p.rpm)) * 127 / std::max(1, range);
+        const int bend = std::min(std::max(param, 0), 100);   // x the Doppler factor (1 for the own car), 0..100
+        const int pedal = p.pedal >= 0 ? std::min(p.pedal, 255) : int(std::lrint(std::min(std::max(p.throttle, 0.f), 1.f) * 255.f));
+        // up by half the difference, down by an eighth
+        if (pedal >= m_smoothPedal) m_smoothPedal += (pedal - m_smoothPedal) / 2;
+        else m_smoothPedal += (pedal - m_smoothPedal) / 8;
+        const int t = std::min(m_smoothPedal, 255) >> 1;
+        const uint8_t* fade = physics::originalData().engineFade;
+        const int v = std::min(std::max((bend + 0x28) * 127 >> 7, 0), 127);   // louder with the rpm (x the distance attenuation: 127 for the own car)
+        const int on = fade[t] * v >> 7, off = fade[128 - t] * v >> 7;
+        constexpr int engineVolume = 127, near = 0x41 + 0x32;   // the engine volume slider, the own car's distance term
+        m_bend = bend;
+        m_volOn = engineVolume * near * on >> 14;
+        m_volOff = engineVolume * near * off >> 14;
+    }
+}
+
+void SoundEngine::renderToFile(std::FILE* f, float dt)
+{
+    m_dumpClock += double(dt) * kRate;
+    const int n = int(m_dumpClock);
+    m_dumpClock -= n;
+    if (n <= 0) return;
+    std::vector<float> buf(2 * size_t(n));
+    render(buf.data(), n);
+    std::fwrite(buf.data(), sizeof(float), buf.size(), f);
 }
 
 void SoundEngine::callback(void* user, SDL_AudioStream* stream, int additional, int)
 {
     SoundEngine* self = static_cast<SoundEngine*>(user);
-    int frames = additional / int(sizeof(float));
-    std::vector<float> buf(size_t(std::max(0, std::min(frames, 8192))));
+    int frames = additional / int(2 * sizeof(float));
+    std::vector<float> buf(2 * size_t(std::max(0, std::min(frames, 8192))));
     while (frames > 0)
     {
-        const int n = std::min<int>(frames, int(buf.size()));
+        const int n = std::min<int>(frames, int(buf.size() / 2));
         self->render(buf.data(), n);
-        SDL_PutAudioStreamData(stream, buf.data(), n * int(sizeof(float)));
+        SDL_PutAudioStreamData(stream, buf.data(), n * int(2 * sizeof(float)));
         frames -= n;
     }
 }
@@ -115,9 +167,44 @@ void SoundEngine::render(float* out, int frames)
             hit = m_impactEnv * (0.7f * std::sin(6.2831853f * m_impactPhase) + 0.5f * noise());
             m_impactEnv *= 0.99955f;
         }
+        if (!m_voices.empty()) eng = 0.f;
         float s = (eng + wind + squeal + hit) * master;
-        out[i] = std::max(-1.f, std::min(1.f, s));
+        out[2 * i] = s;
+        out[2 * i + 1] = s;
     }
+    if (!m_voices.empty())
+    {   // the sampled engine: each zone resampled by 2^(cents / 1200), looped between its loop points
+        const int bend = m_bend.load();
+        const float vols[2] = {float(m_volOn.load()) / 127.f, float(m_volOff.load()) / 127.f};
+        for (Voice& vc : m_voices)
+        {
+            const SoundZone& z = *vc.zone;
+            const int cents = z.baseCents + (bend - 64) * z.bendRangeCents / 64;
+            const double step = std::exp2(double(cents) / 1200.0) * double(z.rate) / double(kRate);
+            const float gain = vols[vc.layer] * float(z.volume) / 127.f * master * 0.5f;
+            const int frames0 = int(z.pcm.size()) / z.channels;
+            const int loopEnd = z.loopEnd >= 0 ? std::min(z.loopEnd, frames0 - 1) : frames0 - 1;
+            for (int i = 0; i < frames; ++i)
+            {
+                if (vc.pos > double(loopEnd))
+                {
+                    if (z.loopStart < 0) break;
+                    vc.pos -= double(loopEnd + 1 - z.loopStart);
+                }
+                const int k = int(vc.pos);
+                const float f = float(vc.pos - k);
+                const int k1 = k + 1 > loopEnd ? (z.loopStart >= 0 ? z.loopStart : k) : k + 1;
+                for (int c = 0; c < 2; ++c)
+                {
+                    const int ch = z.channels == 2 ? c : 0;
+                    const float a = z.pcm[size_t(k * z.channels + ch)], b2 = z.pcm[size_t(k1 * z.channels + ch)];
+                    out[2 * i + c] += (a + (b2 - a) * f) * (1.f / 32768.f) * gain;
+                }
+                vc.pos += step;
+            }
+        }
+    }
+    for (int i = 0; i < 2 * frames; ++i) out[i] = std::max(-1.f, std::min(1.f, out[i]));
 }
 
 } // namespace lib4speed

@@ -92,6 +92,8 @@ public:
     float speed() const { return m_state.localVelocity[2]; }
     float speedKmh() const { return std::fabs(m_state.localVelocity[2]) * 3.6f; }
     float rpm() const { return float(m_state.engine.rpm); }
+    int pedalByte() const { return int(m_state.pedalGear.controls.throttle); }   // car+0x508, the smoothed throttle
+    int airTicks() const { return int(m_airCounter); }                           // car+0x164
     int gear() const { return int(m_state.pedalGear.selector.state) - 1; }
     float steerAngle() const;
     float wheelOmega(bool front) const;

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -22,6 +23,7 @@ OriginalData neutral()
     for (int& v : d.driverSteady) v = 1;
     for (int& v : d.driverPace) v = 2;
     for (int i = 0; i < 256; ++i) d.shuffle[i] = uint8_t(i);
+    for (int i = 0; i <= 128; ++i) d.engineFade[i] = uint8_t(std::lrint(127.0 * std::sin(1.5707963267948966 * i / 128.0)));   // an equal-power fade without the game
     return d;
 }
 
@@ -34,6 +36,7 @@ constexpr uint32_t kSlipTable = 0x4a78b6;
 constexpr uint32_t kAiGripTable = 0x5523d8;
 constexpr uint32_t kDriverTable = 0x552274;   // 24 byte records, the style is the first int
 constexpr uint32_t kShuffleTable = 0x552938;  // 256 bytes, a permutation
+constexpr uint32_t kEngineFade = 0x552a38;      // 129 bytes 0..127
 constexpr uint32_t kTrafficSwitch = 0x473590;   // jump table of the traffic model choice, one case per track; each case reads its list's count byte
 
 struct PeImage
@@ -104,6 +107,7 @@ bool loadOriginalData(const std::filesystem::path& gameFolder)
         std::memcpy(&d.driverPace[i], &img.bytes[drivers + 24 * size_t(i) + 8], 4);
     }
     std::memcpy(d.shuffle, &img.bytes[shuffle], 256);
+    if (const size_t fade = img.at(kEngineFade, 129)) std::memcpy(d.engineFade, &img.bytes[fade], 129);
     if (const size_t sw = img.at(kTrafficSwitch, 11 * 4))
         for (int t = 0; t < 11; ++t)
         {   // the case code: xor ebx, ebx / xor eax, eax / mov bl, [list] -> count byte, then the models

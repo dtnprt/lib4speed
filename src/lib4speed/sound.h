@@ -1,7 +1,13 @@
-/* lib4speed: sound. A procedural engine/tyre/wind/impact synthesiser (no original assets, so the engine stays free of EA data); sample based sound can replace it behind the same SoundParams. */
+/* lib4speed: sound. The engine plays the car's own samples from the game data (car.bnk in car.viv) like the original (two layers, on and off the throttle, pitch bent by the rpm, cross faded by the smoothed throttle). Tyres, wind and
+   impacts are still a procedural stand-in until their banks are done. */
 #pragma once
+#include "sound_bank.h"
+
 #include <atomic>
+#include <cstdio>
 #include <cstdint>
+#include <memory>
+#include <string>
 
 struct SDL_AudioStream;
 
@@ -14,6 +20,8 @@ struct SoundParams {
     float tyreSlide = 0.f;      // 0..1 squeal strength
     float impact = 0.f;         // m/s of a new wall hit (one-shot)
     bool airborne = false;
+    int airTicks = 0;           // car+0x164: ticks in the air (the engine's pitch range widens after 5)
+    int pedal = -1;             // car+0x508: the smoothed throttle byte 0..255 (-1: from throttle)
     int cylinders = 8;
     float master = 0.6f;
 };
@@ -22,11 +30,15 @@ class SoundEngine {
 public:
     bool init();
     void shutdown();
-    void set(const SoundParams& p);   // call every frame
+    void set(const SoundParams& p, float dt = 1.f / 60.f);   // call every frame
+    /* the engine samples of a car folder (gamedata/carmodel/<name>): false = no bank, the synthesiser plays */
+    bool loadCar(const std::string& carDir);
     void setMuted(bool m) { m_muted = m; }
     bool muted() const { return m_muted; }
     bool active() const { return m_stream != nullptr; }
     static void callback(void* user, SDL_AudioStream* stream, int additional, int total);
+    /* without a device: renders dt seconds of the mix (44.1 kHz stereo float) into a file, for checks */
+    void renderToFile(std::FILE* f, float dt);
 
 private:
     void render(float* out, int frames);
@@ -37,6 +49,14 @@ private:
     std::atomic<float> m_impactPending{0.f};
     std::atomic<int> m_cyl{8};
     std::atomic<bool> m_air{false};
+    // the sampled engine : written at 64 Hz by set, read by the audio thread
+    std::shared_ptr<SoundBank> m_bank;
+    std::atomic<int> m_bend{64}, m_volOn{0}, m_volOff{0};
+    int m_smoothPedal = 0;      // ]
+    float m_tickClock = 0.f;
+    double m_dumpClock = 0.0;
+    struct Voice { const SoundZone* zone = nullptr; double pos = 0.0; int layer = 0; };
+    std::vector<Voice> m_voices;
     // synth state
     double m_phase = 0.0, m_rpmSmooth = 900.0, m_thr = 0.0, m_slideSmooth = 0.0, m_speedSmooth = 0.0;
     float m_burble = 0.f, m_lp1 = 0.f, m_lp2 = 0.f, m_noiseLp = 0.f, m_squealPhase = 0.f, m_impactEnv = 0.f, m_impactPhase = 0.f;
