@@ -6,8 +6,43 @@
 #pragma once
 #include <cstdint>
 #include <cstring>
+#include <functional>
 
 namespace lib4speed::physics {
+
+/* the race settings and shared state the AI reads */
+struct AiRace
+{
+    int tick = 0;                 // the game's tick counter (64 Hz)
+    bool started = true;          // false during the count down: the cars stand
+    int gameMode = 0;
+    int skill = 0;                // opponents: 0 Normal, 1 Aggressive
+    bool catchUp = false;         // opponents catch up when far from the player
+    bool reducedLowSpeedAccel = false;   // a race option: less acceleration below 45 m/s
+    bool network = false;
+    bool demo = false;            // the E3 demo build
+    int localPlayer = 0;          // slot of the local player car
+    int humanCount = 1;
+    std::function<uint8_t*(int)> carBySlot;   // the car record of a slot
+    uint32_t* randomState = nullptr;      // the game's small random generator: state, last product, multiplier
+    uint32_t* randomLast = nullptr;
+    uint32_t randomMultiplier = 1233;
+};
+
+/* the fixed tuning of the AI dynamics (set once by the original at start up) */
+struct AiTuning
+{
+    float slideStart = 7;         // lateral speed above which the car slides
+    float latMax = 32, latAccMax = 40, latAccGain = 6, yawAccMax = 1;
+    float yawGain = 3, yawMax = 3, yawAccGain = 10, latPerSpeed = 0.200000003f, yawPerSpeed = 0.0399999991f;
+    // the slow mode (manoeuvring, backing up)
+    float slowLatMax = 16, slowLatAccMax = 38, slowLatAccGain = 3, slowYawGain = 2.5f, slowYawMax = 1.60000002f;
+    float slowYawAccMax = 0.800000012f, slowYawAccGain = 10, slowLatPerSpeed = 0.00999999978f, slowYawPerSpeed = 0.0199999996f;
+    // the fast mode (on the racing line above 13.4 m/s)
+    float fastLatGain = 5, fastLatMax = 32, fastLatAccMax = 38, fastLatAccGain = 4, fastYawGain = 2.5f, fastYawMax = 0.800000012f;
+    float fastYawAccMax = 0.800000012f, fastYawAccGain = 5, fastLowSpeed = 22.3514996f, fastLatPerSpeed = 0.128999993f, fastYawPerSpeed = 0.0120000001f;
+};
+inline const AiTuning kAiTuning{};
 
 /* the virtual road the AI reads: one 36 byte record per slice (centre x, y, z in 16.16; forward direction bytes at +0x14 / +0x16 in 1/128;
  * byte +0x13: the lanes on the left (high nibble) and on the right (low nibble) of the road centre) */
@@ -21,6 +56,11 @@ struct AiRoad
     int32_t centre(int i, int axis) const { int32_t v; std::memcpy(&v, slice(i) + 4 * axis, 4); return v; }
     int lanesLeft(int i) const { return slice(i)[0x13] >> 4; }
     int lanesRight(int i) const { return slice(i)[0x13] & 15; }
+    std::function<uint8_t*(uint32_t)> record;        // the car record a reference (car+0x624) points to
+    std::function<void(uint8_t*)> resetCar;          // puts a stuck car back on the road (the shared reset of the car tasks)
+    std::function<void(uint8_t*)> tumble;            // the shared force step of a tipped / airborne car
+    std::function<void(uint8_t*)> unported;          // the rare modes not ported yet (on rails, copying a car, finished); may be empty
+    AiRace race;
 };
 
 /* the car record of the original (0x9ac bytes), seen by the AI */
@@ -47,9 +87,26 @@ struct AiCar
     float& trackSpeed() const { return f(0x7c4); }           // |speed along the road|
     float& lateralOffset() const { return f(0x7c8); }        // offset of the target point from the road centre (m, along the road basis right row)
     int32_t& backing() const { return i(0x7d4); }            // 1: the car backs up (looks behind)
+    uint32_t& followed() const { return *reinterpret_cast<uint32_t*>(r + 0x624); }   // the car this one follows or blocks (0: none)
+    float& desiredSpeed() const { return f(0x7b0); }
+    float& lateralPosition() const { return f(0x7b8); }      // the car's own offset from the road centre
+    int32_t& headingFixed() const { return i(0x210); }       // heading in 1/1024 turns
+    int32_t& stuckTicks() const { return i(0x7d8); }         // ticks off its lanes and slow
+    int32_t& backingCount() const { return i(0x658); }       // how often the car backed up since it last drove
+    uint32_t& category() const { return *reinterpret_cast<uint32_t*>(r + 0x200); }   // 0x01 racer, 0x02 AI dynamics, 0x08 opponent, 0x10 traffic, 0x20 police
+    int32_t& progress() const { return i(8); }               // slices driven (lap * slices + slice)
+    int32_t& slot() const { return i(0x1f0); }
+    float& planarSpeed() const { return f(0xb8); }
+    float* localVelocity() const { return v(0x4ec); }        // x lateral, y up, z forward
+    float* localAngular() const { return v(0x4f8); }
+    uint8_t& brakeState() const { return b(0x509); }         // 0xff while braking to a standstill
+    int32_t& surfaceType() const { return i(0x18c); }
+    int32_t& weather() const { return i(0x160); }
+    float* slide() const { return v(0x5c0); }                // two slide values for the skid marks / sound
 };
 
 /* the per step values the AI functions share (the original keeps them in globals) */
+/* the AI's working values of one car's tick (globals in the original; every tick sets them all again) */
 struct AiStep
 {
     float dt = 0.03125f;        // 1/32 s
@@ -59,6 +116,7 @@ struct AiStep
     float heading = 0;          // the car's heading (turns, 0..1]
     float targetHeading = 0;    // the direction to the target point (turns, [0, 1))
     float headingError = 0;     // heading - target, folded to [-0.5, 0.5]
+    bool hasTarget = true;      // false right after a reset (the original steers at an undefined point then)
 };
 
 int sliceDelta(const AiRoad& road, int a, int b);                       // a - b wrapped to half the road length
@@ -69,7 +127,25 @@ bool laneBlocked(const AiRoad& road, const AiCar& car);                  // the 
 int racingLineSlice(const AiRoad& road, const AiCar& car);               // the slice the car aims at: ahead while the road runs straight on
 void targetOnRacingLine(const AiRoad& road, const AiCar& car, float out[3]);   // target point relative to the car
 void targetSliceCentre(const AiRoad& road, const AiCar& car, float out[3]);
+void targetFollowedCar(const AiRoad& road, const AiCar& car, float out[3]);      // straight at the followed car, take over its lateral position
+void targetAheadOfFollowedCar(const AiRoad& road, const AiCar& car, float out[3]);   // at where the followed car is in 0.4 s
+void targetSliceCentreSetSpeed(const AiRoad& road, const AiCar& car, float out[3]);  // at the slice centre, desired speed = distance * 32
+bool steeringTarget(const AiRoad& road, const AiCar& car, float out[3]);  // picks the target (modes, lanes, stuck reset); false: the car was put back, no target
+void headingError(const AiRoad& road, const AiCar& car, AiStep& step);    // heading, target direction and their difference (turns)
+int driverStyle(const AiRoad& road, const AiCar& car);                   // 0 calm .. 2 wild (from the driver's record)
+float brakeDecel(const AiRoad& road, const AiCar& car, float speedError);   // deceleration when the car is too fast
+float accelFromTable(const AiRoad& road, const AiCar& car);              // acceleration by track speed (the car's table), race options, catch up
+void motionResponse(const AiRoad& road, const AiCar& car, AiStep& step);  // the normal mode: local forces and yaw towards the target
+void slowMotion(const AiRoad& road, const AiCar& car, AiStep& step);   // the slow mode (below 13.4 m/s, backing up)
+float lateralSpeedAhead(const AiRoad& road, const AiCar& car);           // velocity along the road's side vector two slices ahead
+void fastMotion(const AiRoad& road, const AiCar& car, AiStep& step);      // the fast mode: forces along the road (step.gravity), yaw towards the target
 void approachLateralTarget(const AiCar& car, float rate);              // the lateral offset moves towards its target by at most `rate`
 void integrateVelocity(const AiCar& car, const AiStep& step);           // accelerations of the step into the velocities
+float sectionSpeed(const AiRoad& road, int slice);                     // the speed the AI expects in this part of the track
+void engineRpmAndGear(const AiRoad& road, const AiCar& car, const AiStep& step);   // simulated rpm and gear (for the sound and the dashboard)
+void setBacking(const AiRoad& road, const AiCar& car, int mode, int ticks);  // 0 start backing up (for `ticks`), 1 stop, 2 toggle
+void backingTimeout(const AiRoad& road, const AiCar& car);               // stops backing up when its time is over
+void dispatchMotionMode(const AiRoad& road, const AiCar& car, AiStep& step);   // picks the motion mode and integrates
+void aiStep(const AiRoad& road, const AiCar& car, AiStep& step);          // one tick of a computer driven car (instead of the force step)
 
 } // namespace lib4speed::physics

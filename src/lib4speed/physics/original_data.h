@@ -1,5 +1,5 @@
-/* lib4speed physics: the few values of the original game that are not in its data files but in nfs3.exe itself (the grip of the road surfaces and the clutch
- * slip rates). lib4speed ships none of them: they are read from the player's own nfs3.exe, like the tracks and cars from the game folder. Without the file the
+/* lib4speed physics: the few values of the original game that are not in its data files but in nfs3.exe itself (the grip of the road surfaces, the clutch
+ * slip rates and two tables of the computer drivers). lib4speed ships none of them: they are read from the player's own nfs3.exe, like the tracks and cars from the game folder. Without the file the
  * engine runs with neutral values (all surfaces full grip, one slip rate) and says so. */
 #pragma once
 #include <filesystem>
@@ -10,6 +10,8 @@ struct OriginalData
 {
     float surfaceGrip[16];    // grip factor per road surface type (FRD polygon flags & 0x3f, the low 16)
     int clutchSlipRate[8];    // rpm change per tick while the clutch slips, per gear
+    float aiSurfaceGrip[16][3];   // grip the computer drivers see, per road surface type and weather (dry, wet, snow?)
+    int driverStyle[14];      // behaviour class (0..2) of each computer driver
     bool fromGame = false;    // false: neutral values, nfs3.exe was not found or not recognised
 };
 

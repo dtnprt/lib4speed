@@ -17,6 +17,8 @@ OriginalData neutral()
     OriginalData d;
     for (float& g : d.surfaceGrip) g = 1.0f;
     for (int& r : d.clutchSlipRate) r = 50;
+    for (auto& row : d.aiSurfaceGrip) for (float& g : row) g = 1.0f;
+    for (int& st : d.driverStyle) st = 1;
     return d;
 }
 
@@ -26,6 +28,8 @@ bool g_tried = false;
 // where the values sit in nfs3.exe (virtual addresses of the retail executable and its patches)
 constexpr uint32_t kGripTable = 0x55ed30;
 constexpr uint32_t kSlipTable = 0x4a78b6;
+constexpr uint32_t kAiGripTable = 0x5523d8;
+constexpr uint32_t kDriverTable = 0x552274;   // 24 byte records, the style is the first int
 
 struct PeImage
 {
@@ -81,10 +85,15 @@ bool loadOriginalData(const std::filesystem::path& gameFolder)
     PeImage img;
     if (exe.empty() || !img.open(exe)) return false;
     const size_t grip = img.at(kGripTable, 16 * 4), slip = img.at(kSlipTable, 8 * 4);
-    if (!grip || !slip) return false;
+    const size_t aiGrip = img.at(kAiGripTable, sizeof(OriginalData::aiSurfaceGrip)), drivers = img.at(kDriverTable, 14 * 24);
+    if (!grip || !slip || !aiGrip || !drivers) return false;
     OriginalData d;
     std::memcpy(d.surfaceGrip, &img.bytes[grip], sizeof(d.surfaceGrip));
     std::memcpy(d.clutchSlipRate, &img.bytes[slip], sizeof(d.clutchSlipRate));
+    std::memcpy(d.aiSurfaceGrip, &img.bytes[aiGrip], sizeof(d.aiSurfaceGrip));
+    for (int i = 0; i < 14; ++i) std::memcpy(&d.driverStyle[i], &img.bytes[drivers + 24 * size_t(i)], 4);
+    for (const auto& row : d.aiSurfaceGrip) for (float g : row) if (!(g >= 0.1f && g <= 1.5f)) return false;
+    for (int st : d.driverStyle) if (st < 0 || st > 3) return false;
     // plausibility: grip factors between 0.1 and 1.5, slip rates between 1 and 1000 (another executable would give nonsense here)
     for (float g : d.surfaceGrip) if (!(g >= 0.1f && g <= 1.5f)) return false;
     for (int r : d.clutchSlipRate) if (r < 1 || r > 1000) return false;
