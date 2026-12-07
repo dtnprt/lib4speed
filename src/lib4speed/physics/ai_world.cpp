@@ -133,6 +133,8 @@ void AiWorld::addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, i
     AiRace& race = m_road.race;
     race.cars.push_back(m_mem.data() + c.rec);
     race.racers.push_back(m_mem.data() + c.rec);
+    race.bySlice.push_back(m_mem.data() + c.rec);
+    race.byProgress.push_back(m_mem.data() + c.rec);
     (computer ? race.opponents : race.humans).push_back(m_mem.data() + c.rec);
     race.humanCount = int(race.humans.size());
     race.playerCount = race.humanCount;
@@ -165,6 +167,7 @@ void AiWorld::tick()
         trackPosition(m_road, r);
         updateProgress(m_road, r);
     }
+    sortCars(m_road);   // the end of the track position task
     for (uint8_t* c : race.racers)   // the race statistics task (lap times, finish, progress for the ranking), then the ranking
         if (AiCar{c}.category() & 0x0c) raceStats(m_road, AiCar{c});
     rankCars(m_road);

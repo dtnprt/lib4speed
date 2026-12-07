@@ -45,6 +45,7 @@ struct AiRace
     uint8_t* leader = nullptr;    // the human racer furthest ahead (set by updateLeader)
     int leaderPhase = 0;          // 0 no opponent ahead of him, 1 some, 2 all
     std::vector<uint8_t*> racers; // the cars that are ranked (racers, no traffic)
+    std::vector<uint8_t*> bySlice, byProgress;   // all cars, kept sorted from tick to tick (sortCars); filled in car order at the start
     int laps = 0;                 // laps of the race
     int arrestsToWin = -1;        // a human police car wins with this many arrests (car+0x2cc)
     const uint16_t* retired = nullptr;   // per slot: a split screen player who left the race (not ranked); may be null
@@ -253,7 +254,10 @@ void brain(const AiRoad& road, const AiCar& car);
 /* the race statistics task of every racer: top speed per lap, lap times, the gap to the leader, the finish (car+0x2c4 = 3), and
  * car+0x224 (progress in slices) / car+0x228 (the tick it was reached), which the ranking sorts by */
 void raceStats(const AiRoad& road, const AiCar& car);
-void rankCars(const AiRoad& road);   // car+0x2bc = 1.. by the race order (0 for cars not ranked)
+void rankCars(const AiRoad& road);
+/* the order of the cars on the road (part of the track position task): insertion sorts of the lists of the previous tick,
+ * by slice (reversed on a backwards race; car+0x1fc = the place in it) and by progress */
+void sortCars(AiRoad& road);   // car+0x2bc = 1.. by the race order (0 for cars not ranked)
 int crtRand(const AiRace& race);
 /* the race setup's choice of the opponents' drivers: for the racer at `index` (the humans come first) a start from the shuffle
  * table and the race seed (the system time in the game), then the next driver not used more often than the others (7 drivers) */
