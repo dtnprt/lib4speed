@@ -116,6 +116,23 @@ AiWorld::Car* AiWorld::byRecord(const uint8_t* rec)
     return nullptr;
 }
 
+void AiWorld::placeOnGrid()
+{
+    const int racers = int(m_road.race.racers.size());
+    for (int k = 0; k < racers; ++k)
+    {
+        uint8_t* rec = m_road.race.racers[size_t(k)];
+        Car* c = byRecord(rec);
+        if (!c) continue;
+        int slice; int32_t off[3];
+        gridPlace(m_road, k, racers, slice, off);
+        c->vehicle->placeAt(slice, glm::vec3(float(off[0]), float(off[1]), float(off[2])) * (1.f / 65536.f), m_road.reverse);
+        c->vehicle->writeAiRecord(rec);
+        trackPosition(m_road, AiCar{rec});
+        updateProgress(m_road, AiCar{rec});
+    }
+}
+
 void AiWorld::addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, int driver, bool traffic)
 {
     if (m_cars.size() >= kMaxCars || m_mem.empty()) return;

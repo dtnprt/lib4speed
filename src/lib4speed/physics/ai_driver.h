@@ -60,7 +60,8 @@ struct AiTrackTuning
 {
     int maxTraffic = 0;               // traffic cars on the road at the same time at most
     int hideTicks = 0;                // a hidden traffic car waits up to this many brain ticks before it comes back
-    int c = 0, d = 0;                 // not understood yet
+    int c = 0;                        // the start grid uses the right-hand lanes only
+    int d = 0;                        // the side rule
     float normal = 0, aggressive = 0, minSpeed = 0;   // speed scale for Normal / Aggressive opponents, a speed
 };
 struct AiTuningOptions
@@ -287,6 +288,9 @@ bool hiddenCarReturns(const AiRoad& road, const AiCar& car);
 bool trafficLeaves(const AiRoad& road, const AiCar& car);
 uint8_t* leastWatchedHuman(const AiRoad& road);
 void trafficSpawnSlice(const AiRoad& road, const AiCar& car);
+/* the start place of grid slot `index` (no start.dat in the game data): the slice and the offset for
+   (16.16: across, up, along); `racers` = humans + opponents (for reverse races, where the order turns round) */
+void gridPlace(const AiRoad& road, int index, int racers, int& slice, int32_t offset[3]);
 void trafficSpeed(const AiRoad& road, const AiCar& car);
 /* the traffic brain (state car+0x6dc: 1 drive, 3 police at work ahead, 4 stopped at the side) */
 void trafficBrain(const AiRoad& road, const AiCar& car);
