@@ -33,10 +33,10 @@ public:
     void step(float dt, const VehicleInput& input);
     /* parity (see ../parity.h): starts from the state of the original's trace record, runs exactly one 32 Hz tick with the controller bytes of that tick, samples the state before a tick */
     void parityInit(const ParityRecord& start);
-    /* another car that tests against this one in the next tick, in the state the original's sub_4310c0 sees it (cars are processed one after the other; a later car
+    /* another car that tests against this one in the next tick, in the state the original's sees it (cars are processed one after the other; a later car
      * tests against the earlier ones after their own collision task). Consumed by that tick. */
     void queueCarContact(const physics::CarBody& other) { m_carContacts.push_back(other); }
-    /* cars processed before this one in the tick (the player first): this car tests against them in its collision task and both take the impulse (sub_4310c0 / 430c80 with this car as a) */
+    /* cars processed before this one in the tick (the player first): this car tests against them in its collision task and both take the impulse (with this car as a) */
     void setEarlierCars(std::vector<Nfs3Vehicle*> cars) { m_earlier = std::move(cars); }
     physics::CarBody carBody(const glm::vec3& origin) const;
     void absorbCarBody(const physics::CarBody& b, bool tried, bool strong);
@@ -86,30 +86,30 @@ public:
 
 private:
     void tick(const VehicleInput& input);
-    void carContacts(glm::vec3& originG);   // sub_4310c0 as seen from the earlier car: after its own collision task
-    bool userReset();                       // sub_429100: the reset the driver asks for, then 32 ticks without another one
-    void placeOnRoad(glm::vec3& originG);   // sub_428d60 + sub_428970: five slices ahead, above the road, aligned with it and at rest
-    void settleDrive(const glm::vec3& vel); // sub_4aa4f4
+    void carContacts(glm::vec3& originG);   // as seen from the earlier car: after its own collision task
+    bool userReset();                       // the reset the driver asks for, then 32 ticks without another one
+    void placeOnRoad(glm::vec3& originG);   // five slices ahead, above the road, aligned with it and at rest
+    void settleDrive(const glm::vec3& vel);
     void queryGround(physics::CarWorld& world);
     void collideWalls();
-    bool contactDeepest(glm::vec3& pos, glm::vec3& vel, const glm::vec3& n, const glm::vec3& point, float threshold, float& impulse);   // sub_42efe0
-    void ceilingContact(glm::vec3& originG, glm::vec3& vel);   // sub_4a21a0 + sub_4a20c0: under a roof
+    bool contactDeepest(glm::vec3& pos, glm::vec3& vel, const glm::vec3& n, const glm::vec3& point, float threshold, float& impulse);
+    void ceilingContact(glm::vec3& originG, glm::vec3& vel);   // under a roof
     void wheelQueries(const glm::vec3& originG);
-    void objectContact(glm::vec3& originG); // sub_430da0: the fixed objects of the track block the car is in (runs before the walls)
-    bool wallContact(glm::vec3& originG);   // sub_4304b0 against the edges of the road polygons: corners at the predicted pose, the first corner behind a wall gets the impulse of sub_42ee10
-    void landing(glm::vec3& originG, glm::vec3& vel, const glm::vec3& n, float nDotUp);   // sub_4a1ce0 + sub_4a1210: runs instead of the ground handler while the airborne counter is not zero
-    void tumble(const glm::vec3& n, float nDotUp);   // sub_4aa8e7: replaces the whole force step while the car is tipped against the ground plane (car+0x10c < 0.9)
-    void resetCheck(glm::vec3& originG, float nDotUp);   // sub_429260 / sub_428f90: damps a car lying on its side or roof and puts it back on the road when its timer runs out
-    void roadLimit(glm::vec3& originG) const;   // sub_4a0140: no box corner leaves the virtual road of the current slice
+    void objectContact(glm::vec3& originG); // the fixed objects of the track block the car is in (runs before the walls)
+    bool wallContact(glm::vec3& originG);   // against the edges of the road polygons: corners at the predicted pose, the first corner behind a wall gets the impulse
+    void landing(glm::vec3& originG, glm::vec3& vel, const glm::vec3& n, float nDotUp);   // runs instead of the ground handler while the airborne counter is not zero
+    void tumble(const glm::vec3& n, float nDotUp);   // replaces the whole force step while the car is tipped against the ground plane (car+0x10c < 0.9)
+    void resetCheck(glm::vec3& originG, float nDotUp);   // damps a car lying on its side or roof and puts it back on the road when its timer runs out
+    void roadLimit(glm::vec3& originG) const;   // no box corner leaves the virtual road of the current slice
     void updateRenderState();
     bool groundAt(const glm::vec3& at, float& avgY, glm::vec3& normal, const glm::vec3& fwd, const glm::vec3& lft) const;
-    /* the ground plane under the car origin (viewer coordinates in, game coordinates out, like the original's car+0x130/0x148) and the box gap of sub_4a0440; false when there is no ground */
+    /* the ground plane under the car origin (viewer coordinates in, game coordinates out, like the original's car+0x130/0x148) and the box gap; false when there is no ground */
     bool roadPlaneEnabled() const;
     bool groundPlane(const glm::vec3& originViewer, physics::GroundPlane& plane) const;
     void bodyAxes(float axes[9]) const;   // the body axes car+0xc0 (rows right, up, forward; game coordinates)
     void setAxesFromView();               // m_axes from m_forward / m_up (respawn)
     void viewFromAxes();                  // m_forward / m_up from m_axes
-    void rotateAxes(float dtTurns);       // sub_4a2e20: m_axes = m_axes * R(angular velocity * dt) (angles in turns), orthonormalised from time to time
+    void rotateAxes(float dtTurns);       // m_axes = m_axes * R(angular velocity * dt) (angles in turns), orthonormalised from time to time
     float boxGapAt(bool& haveGround, physics::GroundPlane& plane) const;
 
     CarSpec m_spec;
@@ -128,15 +128,15 @@ private:
     float m_accumulator = 0;
     int m_hint = 0;
     int m_ticks = 0;
-    void countLaps();                      // sub_42cc20 and the finish test of sub_4ce280
-    int m_raceLaps = 0;                    // [0x6fd4b4]
+    void countLaps();                      // and the finish test
+    int m_raceLaps = 0;
     int m_lap = 0, m_lapBack = 0;          // car+0x204 completed laps, car+0x208 crossings of the line backwards still to be made up
     int m_prevSlice = -1;                  // car+4: the track slice at the last lap test
     bool m_finished = false;               // car+0x2c4 == 3
     int m_planeQuad = -1;
     int m_weather = 0;
     bool m_manual = false;
-    std::vector<Knock> m_knocked;          // objects already knocked over (the original's table 0x5dd230)
+    std::vector<Knock> m_knocked;          // objects already knocked over (the original's table)
     std::vector<physics::CarBody> m_carContacts;
     std::vector<Nfs3Vehicle*> m_earlier;
     int m_cooldown = 0;                    // car+0x524: ticks after a user reset; the forces are off meanwhile
@@ -148,13 +148,13 @@ private:
     float m_planePoint[3] = {0, 0, 0};    // car+0x148
     float m_planeNormal[3] = {0, 1, 0};   // game coordinates, the plane found by the last queryGround
     bool m_havePlane = false;
-    physics::GroundPlane m_cursorPlane;    // the plane the original's cursor holds: found at the PREDICTED position of the previous tick (sub_4a1610: pos + v / 32), used from this tick on
+    physics::GroundPlane m_cursorPlane;    // the plane the original's cursor holds: found at the PREDICTED position of the previous tick (pos + v / 32), used from this tick on
     bool m_cursorValid = false;
     bool m_tookOff = false;                // car+0x8b
     float m_lastImpulse = 0.f;             // car+0x168 of this tick
-    uint8_t m_underFlags = 0xc0;   // car+0x188: the flag byte of the road polygon under the car (sub_4a08c0); 0x40: test the fixed objects, 0x80: test the walls
+    uint8_t m_underFlags = 0xc0;   // car+0x188: the flag byte of the road polygon under the car; 0x40: test the fixed objects, 0x80: test the walls
     int m_underType = -1;   // type of the polygon under the car origin (car+0x18c)
-    int m_wheelType[4] = {-1, -1, -1, -1};   // surface type under each wheel from the queries of sub_4299a0 (-1: none yet, the car's own type counts)
+    int m_wheelType[4] = {-1, -1, -1, -1};   // surface type under each wheel from the queries (-1: none yet, the car's own type counts)
     uint16_t m_airCounter = 0;             // car+0x164: 0 = on the ground, counts the ticks in the air
     float m_axes[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};   // car+0xc0: the integrated body orientation (state)
     float m_rotAccum = 0.f;                          // car+0x94: accumulated rotation since the last orthonormalisation

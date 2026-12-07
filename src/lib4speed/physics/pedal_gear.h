@@ -1,4 +1,4 @@
-/* lib4speed physics: the per tick pedal/steering update and gear change of a car (sub_4a9bc4 of the original).
+/* lib4speed physics: the per tick pedal/steering update and gear change of a car (of the original).
  * Combines the control smoothing (car_controls) and the gear selector (gear_selector) with the gear change itself: the shift delay, the choice of the first forward gear by speed.
  * Checked against the original by orig/compare_pedal_gear.cpp. */
 #pragma once
@@ -19,8 +19,8 @@ struct PedalGearData {
     std::array<float, 16> speedPerRpm{};    // car+0x54c[i]
     bool humanDriven = true;                // slot entry == 1
     bool wrecked = false;                   // flags bit 0 and state 3
-    int raceStartedFlag = 1;                // 0x7d3680
-    int tick = 0x400;                       // 0x7d3684
+    int raceStartedFlag = 1;
+    int tick = 0x400;
 };
 
 struct PedalGearState {

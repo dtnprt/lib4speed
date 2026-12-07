@@ -1,4 +1,5 @@
 #include "engine_drive.h"
+#include "original_data.h"
 
 #include <algorithm>
 #include <cmath>
@@ -9,8 +10,6 @@ namespace lib4speed::physics {
 
 namespace {
 
-// per gear rpm change rate while the clutch slips (the original keeps this table in the code bytes at 0x4a78b6)
-constexpr int kSlipRate[8] = {50, 50, 10, 20, 50, 50, 50, 50};
 
 inline int clampInt(int v, int lo, int hi) { return std::max(lo, std::min(hi, v)); }
 inline float fabsf_(float v) { return std::fabs(v); }
@@ -47,7 +46,7 @@ void shiftTo(const EngineData& d, EngineState& s, int gear, int up)
     s.shiftTimer = int16_t(d.shiftDelay);
 }
 
-// sub_4a90a0
+
 void autoTransmission(const EngineData& d, const EngineInput& in, EngineState& s)
 {
     const int redline = d.redlineRpm;
@@ -96,7 +95,7 @@ void autoTransmission(const EngineData& d, const EngineInput& in, EngineState& s
             shiftTo(d, s, gearDown, 1);
 }
 
-// sub_4a9769: AI cars never use gears above 4 at a speed the engine cannot reach
+// AI cars never use gears above 4 at a speed the engine cannot reach
 void gearCap(const EngineData& d, const EngineInput& in, EngineState& s)
 {
     if (!(float(d.redlineRpm) * d.speedPerRpm[2] <= in.forwardSpeed) && s.gear > 4)
@@ -212,7 +211,7 @@ float stepEngine(const EngineData& d, const EngineInput& in, EngineState& s)
         if (slipping)
         {
             s.clutchSlip = 1;
-            const int rate = target >= 2000 ? kSlipRate[s.gear] : 200;
+            const int rate = target >= 2000 ? originalData().clutchSlipRate[s.gear] : 200;
             s.rpm -= std::min(slipRpm, rate);
         }
         else if (diff < 0)

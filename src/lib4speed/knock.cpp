@@ -12,20 +12,20 @@
 
 namespace {
 
-constexpr double kSinePerTurn = 6.283184714;   // [0x54b6b0], slightly less than 2 pi
+constexpr double kSinePerTurn = 6.283184714;   // slightly less than 2 pi
 
 /* the game multiplies row vectors (v * R); these return R transposed for glm's column vectors */
-glm::mat3 aboutY(double turns)   // sub_4dfde0
+glm::mat3 aboutY(double turns)
 {
     const float s = float(std::sin(turns * kSinePerTurn)), c = float(std::cos(turns * kSinePerTurn));
     return glm::mat3(glm::vec3(c, 0.f, -s), glm::vec3(0.f, 1.f, 0.f), glm::vec3(s, 0.f, c));
 }
-glm::mat3 aboutX(double turns)   // sub_4dfd80
+glm::mat3 aboutX(double turns)
 {
     const float s = float(std::sin(turns * kSinePerTurn)), c = float(std::cos(turns * kSinePerTurn));
     return glm::mat3(glm::vec3(1.f, 0.f, 0.f), glm::vec3(0.f, c, s), glm::vec3(0.f, -s, c));
 }
-glm::mat3 fromQuaternion(const glm::vec4& q)   // sub_4b7590 (the blended quaternion is not normalised)
+glm::mat3 fromQuaternion(const glm::vec4& q)   // (the blended quaternion is not normalised)
 {
     const float x = q.x, y = q.y, z = q.z, w = q.w, x2 = 2.f * x, y2 = 2.f * y, z2 = 2.f * z;
     return glm::mat3(glm::vec3(1.f - y * y2 - z * z2, x * y2 + w * z2, x * z2 - w * y2),
@@ -81,7 +81,7 @@ glm::mat4 KnockAnimation::matrix(int variant, int heading, int orient, int time,
     glm::mat3 r;
     glm::vec3 shift(0.f);
     if (segment >= spans)
-        // played to the end: the object lies flat in the direction of the hit (sub_41d5a0)
+        // played to the end: the object lies flat in the direction of the hit
         r = aboutY(double(heading * 256) / 65536.0) * aboutX(0.25) * aboutY(-double(orient * 256) / 65536.0);
     else
     {
@@ -89,7 +89,7 @@ glm::mat4 KnockAnimation::matrix(int variant, int heading, int orient, int time,
         const float f = float(std::max(time, 0) % t.delay) / float(t.delay), part = float(segment) / float(spans);
         shift = a.pos * (1.f - f) + b.pos * f;
         const double turn = -(double(heading * 256) / 65536.0 * double(1.f - part) + double(orient * 256) / 65536.0 * double(part));
-        // sub_41d510 forgets to scale the heading of its last factor: it is a whole number of turns (nearly no rotation)
+        // forgets to scale the heading of its last factor: it is a whole number of turns (nearly no rotation)
         r = aboutY(double(heading * 256)) * fromQuaternion(a.q * (1.f - f) + b.q * f) * aboutY(turn);
     }
     const glm::mat4 mirror = glm::scale(glm::mat4(1.f), glm::vec3(-1.f, 1.f, 1.f));   // game <-> viewer coordinates

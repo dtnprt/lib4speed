@@ -1,5 +1,5 @@
 /* lib4speed physics: the small handling aids of the NFS III tick (damping of the lateral velocity, standstill rules, countersteer torque, pitch/roll terms).
- * Clean ports of sub_4aeffc, 4af140, 4ae79b, 4ae85b, 4ae98b, 4ae5c2, 4ae68e and 4ad2e1, checked against the original by orig/compare_assists.cpp. */
+ * Clean ports, checked against the original by orig/compare_assists.cpp. */
 #pragma once
 #include <cstdint>
 
@@ -26,17 +26,17 @@ struct AssistState {
     float gripScale = 1.f;                  // perf+0x248
     float steerScale = 1.f;                 // perf+0x23c
     float driverGrip = 1.f;                 // driver+0x58
-    int playerCount = 1, gameMode = 0;      // 0x6fd3b0, 0x6fd3b8
-    float tilt = 0;                         // global 0x7a3a48
+    int playerCount = 1, gameMode = 0;
+    float tilt = 0;                         // global
 };
 
-void lowSpeedBrake(AssistState& s);          // sub_4aeffc
-void neutralDamping(AssistState& s);         // sub_4af140
-void standstillTurnStop(AssistState& s);     // sub_4ae79b
-void lateralDamping(AssistState& s);         // sub_4ae85b
-void overRevDrag(AssistState& s);            // sub_4ae98b
-void pitchRollTerm(AssistState& s);          // sub_4ae5c2
-void torqueArmScale(AssistState& s);         // sub_4ae68e
-float steeringTorque(const AssistState& s);  // sub_4ad2e1
+void lowSpeedBrake(AssistState& s);
+void neutralDamping(AssistState& s);
+void standstillTurnStop(AssistState& s);
+void lateralDamping(AssistState& s);
+void overRevDrag(AssistState& s);
+void pitchRollTerm(AssistState& s);
+void torqueArmScale(AssistState& s);
+float steeringTorque(const AssistState& s);
 
 } // namespace lib4speed::physics

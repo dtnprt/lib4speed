@@ -12,7 +12,7 @@ float dot3(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + 
 }
 
 float boxGap(const GroundPlane& plane, const float pos[3], const float axes[9], const float half[3], bool frozen)
-{   // sub_4a0440: the projections of the three half sizes on the normal, each stored in single precision
+{   // the projections of the three half sizes on the normal, each stored in single precision
     if (frozen) return 100.f;
     float v[3];
     for (int i = 0; i < 3; ++i) v[i] = dotX(plane.normal, axes + 3 * i) * half[i];
@@ -63,7 +63,7 @@ void toQuaternion(const float m[9], float q[4])
 } // namespace
 
 void mixBasis(const float a[9], const float b[9], float t, float out[9])
-{   // sub_4b7680: both to quaternions (sub_4b73c0), spherical interpolation (sub_4b71e0), back (sub_4b7590); the arithmetic in single precision as in the original
+{   // both to quaternions, spherical interpolation, back; the arithmetic in single precision as in the original
     float p[4], q[4], r[4];
     toQuaternion(a, p);
     toQuaternion(b, q);

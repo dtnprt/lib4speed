@@ -1,5 +1,5 @@
 /* lib4speed physics: engine, clutch and automatic gearbox of an NFS III car (the drive force of the tick).
- * Clean port of sub_4aaed1 (engine rpm state machine and drive force), sub_4a8a99 (torque curve lookup), sub_4a90a0 (automatic transmission) and sub_4a9769 (gear cap of AI cars),
+ * Clean port (engine rpm state machine and drive force), (torque curve lookup), (automatic transmission) and (gear cap of AI cars),
  * checked against the original by orig/compare_engine.cpp. All arithmetic is single precision like the race's x87 (precision control 24 bit). */
 #pragma once
 #include <array>

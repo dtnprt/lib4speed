@@ -21,7 +21,7 @@ float driverValue(const TyreCar& c) { return fixedFeel(c) ? 1.0f : c.driverGrip;
 
 } // namespace
 
-// rotates (x, z) by an angle in turns (sub_496bf0)
+// rotates (x, z) by an angle in turns
 void rotateTurns(float x, float z, float turns, float& outX, float& outZ)
 {
     const float arg = mulK(turns, kTwoPi);   // the product is rounded to single precision before fsin/fcos
@@ -51,7 +51,7 @@ float tyreGrip(const TyreCar& c)
         x = x <= floor_ ? floor_ : x;
         return 1.0f / x;
     };
-    if (c.flags6fd4fc & 0x20)
+    if (c.raceOptionFlags & 0x20)
     {
         if (c.surface == 2) return curve(12.f, 24.f, 4.f) * 3.0f;
         if (c.surface == 1) return curve(16.f, 32.f, 6.f) * 3.0f;
@@ -138,7 +138,7 @@ void frictionCircle(TyreCar& car, Wheel& w)
     w.slide = 0.f;
     if (m44 > m40)
     {
-        if (car.flag6fd4a4 != 0 && w.front == 0 && bits(car.slipRatio) > bits(0.15f))
+        if (car.arcadeRace != 0 && w.front == 0 && bits(car.slipRatio) > bits(0.15f))
         {
             // rear wheel of a car that is sliding sideways: shrink the force onto the circle
             const float ratio = (bits(m44) & 0x7fffffff) != 0 ? m40 / m44 : 1.0f;
@@ -166,7 +166,7 @@ void frictionCircle(TyreCar& car, Wheel& w)
             if (w.front == 0 && car.gear == 2 && bits(car.gripTick) >= bits(0.95f) && !(bits(car.throttle01) < bits(0.85f)) && float(car.rpm) >= float(car.redline) * 0.850000024f)
             {
                 w.forceX = w.forceX * ratio;
-                if (car.flag6fd4a4 != 0)
+                if (car.arcadeRace != 0)
                     w.forceZ = w.forceZ * ratio;
                 else
                     w.forceZ = (ratio * 0.5f) * w.forceZ;

@@ -1,7 +1,7 @@
 /* lib4speed physics: the pedal and steering response of an NFS III car.
  * The driver's raw inputs (throttle and brake bytes 0..255, steering -128..127) are not applied directly: the car follows them with limited rates.
  * The rates come from the car's data (carp.txt: "brake increasing/decreasing curve" per speed bucket, "turn in ramp", "turn out ramp").
- * Clean port of the original's pedal/steering smoothing (sub_4a9bc4), checked against the original by orig/compare_controls.cpp. */
+ * Clean port of the original's pedal/steering smoothing, checked against the original by orig/compare_controls.cpp. */
 #pragma once
 #include <array>
 #include <cstdint>

@@ -8,10 +8,10 @@ namespace lib4speed {
 namespace {
 
 // the edges by the original's direction bit: 1 / 2 = towards the lower / higher quad index of the slice, 4 / 8 = towards the next / previous slice. {start, end} of the edge (the wall normal is built from end - start)
-struct Edge { int bit, a, b; float outside; };   // outside: the corner is behind the edge when cross(a' - b', p - b') >= outside (sub_41fd60)
-constexpr Edge kEdges[4] = {{4, 0, 1, 0.f}, {8, 2, 3, 0.f}, {1, 1, 2, -1.5f}, {2, 3, 0, -1.5f}};   // in the order of the original's loop (table 0x42dd48)
+struct Edge { int bit, a, b; float outside; };   // outside: the corner is behind the edge when cross(a' - b', p - b') >= outside
+constexpr Edge kEdges[4] = {{4, 0, 1, 0.f}, {8, 2, 3, 0.f}, {1, 1, 2, -1.5f}, {2, 3, 0, -1.5f}};   // in the order of the original's loop
 
-// as the original computes it: the point and the corners in 16.16 fixed point, each product rounded (sub_41e420, sub_41fd60)
+// as the original computes it: the point and the corners in 16.16 fixed point, each product rounded
 inline int32_t fixed16(float v) { return int32_t(std::lrint(double(v) * 65536.0)); }
 inline int32_t mulFixed(int32_t a, int32_t b) { return int32_t((int64_t(a) * b + 0x8000) >> 16); }
 inline float edgeSide(const TrackQuad& q, const Edge& e, const glm::vec3& p)
@@ -21,7 +21,7 @@ inline float edgeSide(const TrackQuad& q, const Edge& e, const glm::vec3& p)
     return float(side) * (1.f / 65536.f);
 }
 
-// the strip walk (sub_41e990) tests in single precision instead: the point back from 16.16, the two products of an edge compared
+// the strip walk tests in single precision instead: the point back from 16.16, the two products of an edge compared
 inline bool outsideFloat(const TrackQuad& q, const Edge& e, const glm::vec3& p)
 {
     const glm::vec3 &a = q.v[e.a], &b = q.v[e.b];
@@ -58,7 +58,7 @@ bool TrackQuads::find(const Cursor& near, const glm::vec3& p, Cursor& out) const
         for (uint32_t i = 0; i < sl.count; ++i)
         {
             const TrackQuad& q = m_quads[sl.first + i];
-            if ((q.flags & 0xf) == 0xe || !contains(q, p))   // sub_41e990 never returns such a quad
+            if ((q.flags & 0xf) == 0xe || !contains(q, p))   // never returns such a quad
                 continue;
             const float d = std::fabs(0.25f * (q.v[0].y + q.v[1].y + q.v[2].y + q.v[3].y) - p.y);   // several levels (bridges): the closest in height
             if (d < best) { best = d; out.slice = s; out.index = int(i); }
@@ -78,7 +78,7 @@ void TrackQuads::follow(Cursor& c, const glm::vec3& p) const
     if (m_slices.empty())
         return;
     if (c.valid())
-    {   // the car's own query (sub_41f6e0): stays on its quad while the point is inside, a point past the end of a strip is clamped onto it
+    {   // the car's own query : stays on its quad while the point is inside, a point past the end of a strip is clamped onto it
         const Query q = query(c, p);
         if (q.found) { c = q.at; return; }
     }
@@ -107,7 +107,7 @@ bool TrackQuads::step(const Cursor& from, int edge, Cursor& out) const
         const TrackQuad& b = m_quads[sl.first + i];
         if ((b.flags & 0xf) == 0xe)
             continue;
-        int shared = 0;   // at least two of the sixteen vertex pairs coincide (0.2 per axis, 0x536dcc)
+        int shared = 0;   // at least two of the sixteen vertex pairs coincide (0.2 per axis)
         for (const glm::vec3& u : a.v)
             for (const glm::vec3& w : b.v)
                 if (std::fabs(u.x - w.x) < 0.2f && std::fabs(u.y - w.y) < 0.2f && std::fabs(u.z - w.z) < 0.2f)
@@ -127,7 +127,7 @@ bool TrackQuads::drivable(const TrackQuad& q, float carY, bool airborne) const
 }
 
 int TrackQuads::nearestSlice(int from, const glm::vec3& p) const
-{   // sub_41e470: from the previous slice walk towards the closer centre (ground plane)
+{   // from the previous slice walk towards the closer centre (ground plane)
     const int n = int(m_slices.size());
     const auto dist = [&](int s) {   // whole numbers: the 16.16 differences shifted right by 9, squared
         const glm::vec3& c = m_slices[size_t(s)].centre;
@@ -156,7 +156,7 @@ TrackQuads::Query TrackQuads::query(const Cursor& car, const glm::vec3& p) const
                 return false;
         return true;
     };
-    if (car.index >= 0 && inside(quad(car))) { r.found = true; r.at = car; return r; }   // sub_41f6e0: still on the quad of the car
+    if (car.index >= 0 && inside(quad(car))) { r.found = true; r.at = car; return r; }   // still on the quad of the car
     const int n = int(m_slices.size());
     const auto wrap = [n](int s) { return ((s % n) + n) % n; };
     const auto manhattan = [&](const TrackQuad& q) { return int(std::fabs(p.x - q.v[0].x) + std::fabs(p.z - q.v[0].z) + std::fabs(p.x - q.v[2].x) + std::fabs(p.z - q.v[2].z)); };
@@ -166,7 +166,7 @@ TrackQuads::Query TrackQuads::query(const Cursor& car, const glm::vec3& p) const
                 return false;
         return true;
     };
-    // sub_41e990: up to 11 slices (home, +1, -1, +2, -2 ...); in each walk the quads upwards, then downwards, from the previous index while the distance shrinks (quads of type 0xe are always walked through)
+    // up to 11 slices (home, +1, -1, +2, -2 ...); in each walk the quads upwards, then downwards, from the previous index while the distance shrinks (quads of type 0xe are always walked through)
     int slice = 0, flag = 0;   // the flag is NOT cleared between the slices: the first end of a strip that is passed stays
     const auto search = [&](int home) {
         slice = home;
@@ -205,7 +205,7 @@ TrackQuads::Query TrackQuads::query(const Cursor& car, const glm::vec3& p) const
     };
     if (search(nearestSlice(car.slice, p)))
         return r;
-    // sub_41f330: search along the forks: at the car's slice, the next and the previous one (table 0x552ea8 = 0, +1, -2) take the closer of the two linked slices and search from there
+    // search along the forks: at the car's slice, the next and the previous one (table = 0, +1, -2) take the closer of the two linked slices and search from there
     for (int offset : {0, 1, -1})
     {
         const TrackSlice& sl = m_slices[size_t(wrap(car.slice + offset))];
@@ -221,15 +221,15 @@ TrackQuads::Query TrackQuads::query(const Cursor& car, const glm::vec3& p) const
             return r;
         flag = before;
     }
-    slice = wrap(car.slice - 1);   // where sub_41f330 leaves the query's slice, one behind the car's
-    // sub_41f500: a flagged point is clamped onto the end quad of the strip and stays flagged
+    slice = wrap(car.slice - 1);   // where leaves the query's slice, one behind the car's
+    // a flagged point is clamped onto the end quad of the strip and stays flagged
     if (flag != 0)
     {
         const TrackSlice& sl = m_slices[size_t(slice)];
         if (sl.count) { r.found = true; r.clamped = flag; r.at = {slice, flag == 1 ? 0 : int(sl.count) - 1}; }
         return r;
     }
-    // otherwise pull the point 1/32 towards the centre of the slice and search 7 slices, all quads upwards (sub_41f090)
+    // otherwise pull the point 1/32 towards the centre of the slice and search 7 slices, all quads upwards
     const glm::vec3 pulled = p + (m_slices[size_t(slice)].centre - p) * (1.f / 32.f);
     for (int it = 0; it < 7; ++it)
     {
@@ -264,11 +264,11 @@ bool TrackQuads::wall(const Cursor& c, const glm::vec3& carPos, bool airborne, c
 {
     if (!c.valid())
         return false;
-    const Query at = query(c, corner);   // sub_41f6e0 + sub_430350: a clamped point or a failed search counts as off the road
+    const Query at = query(c, corner);   // a clamped point or a failed search counts as off the road
     if (at.found && !at.clamped && drivable(quad(at.at), carPos.y, airborne))
         return false;
     const TrackQuad& q = quad(c);
-    // sub_41fd60: the clamp flag of the corner query counts as that side's edge (1 / 2); the edges of the car's quad are only tested when the corner is on another quad
+    // the clamp flag of the corner query counts as that side's edge (1 / 2); the edges of the car's quad are only tested when the corner is on another quad
     int mask = at.clamped;
     if (!(at.found && at.at.slice == c.slice && at.at.index == c.index))
         for (const Edge& e : kEdges)
@@ -285,7 +285,7 @@ bool TrackQuads::wall(const Cursor& c, const glm::vec3& carPos, bool airborne, c
         Cursor nb;
         if (step(c, e.bit, nb) && drivable(quad(nb), carPos.y, airborne))
             continue;
-        // sub_430210: the edge direction (horizontal part) normalised in 16.16 fixed point, crossed with up
+        // the edge direction (horizontal part) normalised in 16.16 fixed point, crossed with up
         const auto fx = [](float v) { return int32_t(std::lround(double(v) * 65536.0)); };
         int32_t d[3] = {fx(q.v[e.b].x) - fx(q.v[e.a].x), 0, fx(q.v[e.b].z) - fx(q.v[e.a].z)};
         physics::normaliseFixed(d);

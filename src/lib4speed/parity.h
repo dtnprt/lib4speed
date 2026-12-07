@@ -11,15 +11,15 @@
 namespace lib4speed {
 
 struct ParityRecord {
-    int n = 0, tick = 0;   // tick = the game's own counter 0x7d3684 (64 Hz count)
+    int n = 0, tick = 0;   // tick = the game's own counter (64 Hz count)
     float pos[3] = {}, vel[3] = {}, matrix[9] = {}, angVel[3] = {};
     int rpm = 0, gear = 0, air = 0;
     float contact = 0;
     int thr = 0, brk = 0, steer = 0;           // the values the car follows (car+0x508, 0x509, 0x51c)
     int inSteer = 0, inThr = 0, inBrk = 0, inBtn = 0;   // controller bytes of the tick
-    float axes[9] = {};     // body axes car+0xc0 (NOT exactly orthonormal in the original: row lengths 0.9998..0.9999; sub_4a2260 shrinks the velocity by that); optional line "B n a0..a8" after the S line
+    float axes[9] = {};     // body axes car+0xc0 (NOT exactly orthonormal in the original: row lengths 0.9998..0.9999; shrinks the velocity by that); optional line "B n a0..a8" after the S line
     bool hasAxes = false;
-    int rotCounter = 64;     // car+0x8c: calls left until sub_4a2e20 re-orthonormalises the axes (reload 64)
+    int rotCounter = 64;     // car+0x8c: calls left until re-orthonormalises the axes (reload 64)
     float rotAccum = 0;      // car+0x94: accumulated rotation (turns)
 };
 

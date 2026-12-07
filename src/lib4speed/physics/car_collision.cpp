@@ -8,10 +8,10 @@ namespace lib4speed::physics {
 namespace {
 
 struct Frames {
-    float ab[3][3];   // [i][j] = (a.axis i . b.axis j) * b.half j : the corners of b in the frame of a (0x5efee0..0x5eff00)
-    float ba[3][3];   // [i][j] = (a.axis i . b.axis j) * a.half i : the corners of a in the frame of b (0x5efe90..0x5efeb0)
-    float da[3], db[3];   // b.pos - a.pos in the frames of a and b (0x5efe60 / 0x5efe6c)
-    float local[3];       // the last point tested (0x5eff04, 0x5efeb4, 0x5efeb8)
+    float ab[3][3];   // [i][j] = (a.axis i . b.axis j) * b.half j : the corners of b in the frame of a
+    float ba[3][3];   // [i][j] = (a.axis i . b.axis j) * a.half i : the corners of a in the frame of b
+    float da[3], db[3];   // b.pos - a.pos in the frames of a and b
+    float local[3];       // the last point tested
 };
 
 const glm::vec3& axis(const CarBody& c, int i) { return i == 0 ? c.right : i == 1 ? c.up : c.fwd; }
@@ -38,7 +38,7 @@ bool pointOfAInB(Frames& f, const CarBody& b, const float* s)
     return inside(f.local, b.half);
 }
 
-int detect(Frames& f, const CarBody& a, const CarBody& b, PairContact& out)   // sub_42f550
+int detect(Frames& f, const CarBody& a, const CarBody& b, PairContact& out)
 {
     static const float faces[6][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {-1, 0, 0}, {0, -1, 0}, {0, 0, -1}};
     static const float corners[8][3] = {{1, 1, 1}, {1, 1, -1}, {1, -1, 1}, {1, -1, -1}, {-1, 1, 1}, {-1, 1, -1}, {-1, -1, 1}, {-1, -1, -1}};
@@ -63,7 +63,7 @@ int detect(Frames& f, const CarBody& a, const CarBody& b, PairContact& out)   //
     return 0;
 }
 
-/* sub_42f8c0: the normal of a corner case. p owns the box the corner is in, q the corner */
+/* the normal of a corner case. p owns the box the corner is in, q the corner */
 glm::vec3 cornerNormal(const Frames& f, const CarBody& p, const CarBody& q, bool cornerOfA)
 {
     const float dx = std::fabs(q.vel.x - p.vel.x), dy = std::fabs(q.vel.y - p.vel.y), dz = std::fabs(q.vel.z - p.vel.z);
@@ -72,7 +72,7 @@ glm::vec3 cornerNormal(const Frames& f, const CarBody& p, const CarBody& q, bool
     if (dz > m) m = dz;
     auto flip = [cornerOfA](float v) { return cornerOfA ? v > 0.f : v < 0.f; };
     glm::vec3 ax[3] = {p.right, p.up, p.fwd};
-    if (double(m) > 15.0)                                   // [0x5373fc]: fast: the face the corner is moving along
+    if (double(m) > 15.0)                                   // fast: the face the corner is moving along
     {
         for (int i = 0; i < 3; ++i) if (flip(f.local[i])) ax[i] = -ax[i];
         const float u = std::fabs(dot3(ax[0], q.vel)), v = std::fabs(dot3(ax[1], q.vel)), w = std::fabs(dot3(ax[2], q.vel));
@@ -85,17 +85,17 @@ glm::vec3 cornerNormal(const Frames& f, const CarBody& p, const CarBody& q, bool
     return flip(f.local[k]) ? -ax[k] : ax[k];
 }
 
-void separate(CarBody& a, CarBody& b, glm::vec3 d)   // sub_42fe10: both cars a quarter of a metre apart along the line of centres, shared by the masses
+void separate(CarBody& a, CarBody& b, glm::vec3 d)   // both cars a quarter of a metre apart along the line of centres, shared by the masses
 {
     normaliseX(&d.x);
     const float inv = 1.f / (a.mass + b.mass);
-    const float ka = float(-double(inv * b.mass) * 0.25);   // [0x537404]
+    const float ka = float(-double(inv * b.mass) * 0.25);
     const float kb = float(0.25 * double(inv * a.mass));
     a.pos += d * ka;
     b.pos += d * kb;
 }
 
-bool detectAndSeparate(CarBody& a, CarBody& b, PairContact& out)   // sub_42fee0
+bool detectAndSeparate(CarBody& a, CarBody& b, PairContact& out)
 {
     Frames f;
     for (int i = 0; i < 3; ++i)
@@ -121,7 +121,7 @@ bool detectAndSeparate(CarBody& a, CarBody& b, PairContact& out)   // sub_42fee0
     return any;
 }
 
-void respond(CarBody& a, CarBody& b, const glm::vec3& point, PairResult& r)   // sub_42f280
+void respond(CarBody& a, CarBody& b, const glm::vec3& point, PairResult& r)
 {
     const glm::vec3 ra = point - a.pos, rb = point - b.pos;
     const glm::vec3 va = glm::cross(a.angVel * 6.28318453f, ra) + a.vel;
@@ -134,7 +134,7 @@ void respond(CarBody& a, CarBody& b, const glm::vec3& point, PairResult& r)   //
         c.impulse = applyImpulse(c, J, lever, inv * c.mass);
         h.tried = true;
         h.hit = c.impulse != 0.f;
-        h.strong = h.hit && double(c.impulse) > 5.0;   // [0x5373f4]
+        h.strong = h.hit && double(c.impulse) > 5.0;
     };
     if (dot3(d, pb) < 0.f) push(a, pb, ra, r.a);
     if (dot3(d, pa) > 0.f) push(b, pa, rb, r.b);
@@ -153,7 +153,7 @@ bool carsNear(const CarBody& a, const CarBody& b)
 PairResult collideCars(CarBody& a, CarBody& b)
 {
     PairResult r;
-    for (int n = 32; n >= 0; --n)                       // sub_430c80
+    for (int n = 32; n >= 0; --n)
     {
         if (!detectAndSeparate(a, b, r.contact)) break;
         r.touched = true;

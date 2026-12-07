@@ -1,5 +1,5 @@
 /* lib4speed physics: yaw rate and low speed damping of an NFS III car body (the "stability" step of the tick).
- * Clean port of sub_4aea88, checked against the original by orig/compare_body.cpp. */
+ * Clean port, checked against the original by orig/compare_body.cpp. */
 #pragma once
 #include <cstdint>
 

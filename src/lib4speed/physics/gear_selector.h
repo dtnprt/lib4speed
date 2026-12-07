@@ -1,5 +1,5 @@
 /* lib4speed physics: the gear state machine of an NFS III car: reverse / neutral / drive requests and the pedal swap in reverse.
- * Clean port of the original's selector (sub_4a97cb), checked against it by orig/compare_gear_selector.cpp. The shift itself (transition delay, forward gear choice)
+ * Clean port of the original's selector, checked against it by orig/compare_gear_selector.cpp. The shift itself (transition delay, forward gear choice)
  * is in gearbox.h. */
 #pragma once
 #include <cstdint>

@@ -1,6 +1,6 @@
 #pragma once
 
-/* what the player sees of an object knocked over (record type 2): the original's drawing, 41ca40 with sub_40f940 / 41d510 / 41d5a0 */
+/* what the player sees of an object knocked over (record type 2): the original's drawing */
 #include <glm/glm.hpp>
 
 #include <string>

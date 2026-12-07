@@ -25,7 +25,7 @@ void mul3(const float m[9], const float v[3], float out[3])
     }
 }
 
-// the original's transposed copy of the orientation matrix (sub_4e0110)
+// the original's transposed copy of the orientation matrix
 void transpose(const float m[9], float r[9])
 {
     r[0] = m[0]; r[4] = m[4]; r[8] = m[8];
@@ -79,7 +79,7 @@ void wheelLoads(const CarParams& p, const CarWorld& w, CarState& c)
         k = 0.75f;
     for (int i = 0; i < 4; ++i)
         c.wheelLoad[size_t(i)] = k;
-    const bool arcade = p.flag6fd4a4 != 0 || (p.flags6fd4fc & 1) != 0;
+    const bool arcade = p.arcadeRace != 0 || (p.raceOptionFlags & 1) != 0;
     for (int i = 0; i < 4; ++i)
     {
         const float s = w.wheelSurfaceGrip[size_t(i)];
@@ -108,7 +108,7 @@ void wheelLoads(const CarParams& p, const CarWorld& w, CarState& c)
     if (bits(absf(vz)) > bits(10.0f))
     {
         float t = p.stiffness;
-        if (p.flag6fd4a4 != 0)
+        if (p.arcadeRace != 0)
             t = t * 1.40999997f;
         c.wheelGrip[0] = (vz * t) + 1.0f;
         c.wheelGrip[1] = (vz * t) + 1.0f;
@@ -116,7 +116,7 @@ void wheelLoads(const CarParams& p, const CarWorld& w, CarState& c)
         c.wheelGrip[3] = (vz * t2) + 1.0f;
         c.wheelGrip[2] = (vz * t2) + 1.0f;
     }
-    else if (p.flag6fd4a4 != 0)
+    else if (p.arcadeRace != 0)
     {
         const float g = (p.stiffness * 1.40999997f) + 1.0f;
         for (float& v : c.wheelGrip) v = g;
@@ -276,7 +276,7 @@ void stepCar(const CarParams& p, const CarWorld& w, CarState& c)
         tc.surface = w.surface; tc.throttle01 = pg.controls.throttle01; tc.gear = pg.selector.state; tc.overRev = pg.overRev; tc.forwardSpeed = c.localVelocity[2]; tc.steer = pg.controls.steer;
         tc.slipRatio = c.slipRatio; tc.clutchSlip = c.engine.clutchSlip; tc.slideEvents = c.slideEvents; tc.clutchCounter = c.clutchCounter; tc.slideFront = c.slideFront; tc.slideRear = c.slideRear;
         tc.gripTick = w.gripTick; tc.rpm = c.engine.rpm; tc.gripScale = p.gripScale; tc.limitCap = p.steerScale; tc.absOn = p.absOn; tc.redline = p.engine.redlineRpm;
-        tc.driverGrip = p.driverGrip; tc.tick = p.tick; tc.flag6fd4a4 = p.flag6fd4a4; tc.flags6fd4fc = p.flags6fd4fc; tc.playerCount = p.playerCount; tc.gameMode = p.gameMode;
+        tc.driverGrip = p.driverGrip; tc.tick = p.tick; tc.arcadeRace = p.arcadeRace; tc.raceOptionFlags = p.raceOptionFlags; tc.playerCount = p.playerCount; tc.gameMode = p.gameMode;
         wheelForce(tc, wheel[i]);
         c.slideEvents = tc.slideEvents; c.clutchCounter = tc.clutchCounter; c.slideFront = tc.slideFront; c.slideRear = tc.slideRear;
     }

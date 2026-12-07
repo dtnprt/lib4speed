@@ -9,7 +9,7 @@ namespace lib4speed::physics {
 float applyImpulse(ContactBody& b, glm::vec3 J, const glm::vec3& r, float scale)
 {
     if (b.mass * 5.f < glm::length(J))
-        J *= 0.75f;                                  // [0x5537ac]
+        J *= 0.75f;
     glm::vec3 rh = r;
     const float lenR = glm::length(rh);
     normaliseX(&rh.x);
@@ -32,7 +32,7 @@ float applyImpulse(ContactBody& b, glm::vec3 J, const glm::vec3& r, float scale)
         b.angVel += torque;
         t = len * b.invMass * scale;
     }
-    for (int i = 0; i < 3; ++i) b.angVel[i] = std::min(1.8f, std::max(-1.8f, b.angVel[i]));   // sub_42e720, [0x5537b0]
+    for (int i = 0; i < 3; ++i) b.angVel[i] = std::min(1.8f, std::max(-1.8f, b.angVel[i]));
     return a + t;
 }
 
@@ -44,10 +44,10 @@ void scrape(ContactBody& b, const glm::vec3& n)
     const glm::vec3 vl = local(b.vel);
     const glm::vec3 vn = nl * glm::dot(vl, nl);
     glm::vec3 vt = vl - vn;
-    const bool floor = double(glm::dot(b.up, n)) > 0.9;               // [0x5373cc]
+    const bool floor = double(glm::dot(b.up, n)) > 0.9;
     for (int i = 0; i < 3; ++i)
-        if (std::fabs(vt[i]) > 22.f)                            // [0x5537b8]
-            vt[i] = floor && i == 2 ? mulK(vt[i], 0.975) : vt[i] * 0.958f;   // [0x5373d4] (double), [0x5537b4]
+        if (std::fabs(vt[i]) > 22.f)
+            vt[i] = floor && i == 2 ? mulK(vt[i], 0.975) : vt[i] * 0.958f;   // (double),
     b.vel = world(vt + vn);
     const glm::vec3 wl = local(b.angVel);
     const glm::vec3 wn = nl * glm::dot(wl, nl);

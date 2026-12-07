@@ -1,4 +1,4 @@
-/* lib4speed physics: builds the physics parameters of a car from its carp.txt data (the same derivation the original's car setup sub_4a78b6/4a0d20 performs).
+/* lib4speed physics: builds the physics parameters of a car from its carp.txt data (the same derivation the original's car setup performs).
  * Data driven: nothing here is specific to one car. */
 #pragma once
 #include "car_tick.h"

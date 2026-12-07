@@ -382,7 +382,7 @@ bool loadNfs3Scene(const std::string& trackDirectory, Scene& scene, std::string&
                     o.pos = glm::vec3(float(x.pt.x), float(x.pt.y), float(x.pt.z)) * (1.f / 65536.f);   // file order = game coordinates
                     int word = int16_t(x.unknown1);
                     const int low = uint8_t(x.unknown3) & 0x0f;
-                    if (low == 1) word >>= 1; else if (low == 2) word *= 2;   // sub_41ff20
+                    if (low == 1) word >>= 1; else if (low == 2) word *= 2;
                     o.radius = float(int16_t(word)) / 256.f;
                     o.type = uint8_t(x.unknown3);
                     o.block = int(blockIndex); o.id = int(x.globalno);

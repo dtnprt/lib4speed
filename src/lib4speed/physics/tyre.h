@@ -1,5 +1,5 @@
 /* lib4speed physics: the force of one tyre of an NFS III car (friction circle, slide metric, grip falloff).
- * Clean port of sub_4aca4f (wheel force), sub_4ac3af (friction circle), sub_4ac094 (slide handler), sub_4abd9c/4ac027/4ac994/4ac9dd (grip helpers) and sub_496bf0 (rotation),
+ * Clean port (wheel force), (friction circle), (slide handler), (grip helpers) and (rotation),
  * checked against the original by orig/compare_tyre.cpp. Angles are in turns (1.0 = a full circle) with the game's own 2*pi of 6.283184714. */
 #pragma once
 #include <cstdint>
@@ -43,24 +43,24 @@ struct TyreCar {
     int redline = 6000;         // perf+0x1c4
     // driver and race
     float driverGrip = 1.f;     // driver+0x58
-    int tick = 0;               // 0x7d3684
-    int flag6fd4a4 = 0;         // race flag 0x6fd4a4
-    uint8_t flags6fd4fc = 0;    // race flags 0x6fd4fc (bit 0x20: arcade handling)
-    int playerCount = 1;        // 0x6fd3b0
-    int gameMode = 0;           // 0x6fd3b8
+    int tick = 0;
+    int arcadeRace = 0;         // arcade race flag (with raceOptionFlags bit 0x01: arcade handling in the car tick)
+    uint8_t raceOptionFlags = 0;    // race option flags (bit 0x01 arcade, bit 0x20 arcade tyre grip)
+    int playerCount = 1;
+    int gameMode = 0;
 };
 
 /* the turn based helpers of the original (angles in turns) */
-double sinTurns(float turns);                // sub_4ea930 (returns the unrounded x87 value)
-float atan2Turns(float y, float x);          // sub_4ea9c0 (argument order as found by the comparison)
-float tyreGrip(const TyreCar& car);          // sub_4abd9c: grip loss factor by surface and driver
-int slideCap(const TyreCar& car);            // sub_4ac027
-float gripCurve(float x);                    // sub_4ac994
-float clutchGripFactor(const TyreCar& car);  // sub_4ac9dd
+double sinTurns(float turns);                // (returns the unrounded x87 value)
+float atan2Turns(float y, float x);          // (argument order as found by the comparison)
+float tyreGrip(const TyreCar& car);          // grip loss factor by surface and driver
+int slideCap(const TyreCar& car);
+float gripCurve(float x);
+float clutchGripFactor(const TyreCar& car);
 
-void rotateTurns(float x, float z, float turns, float& outX, float& outZ);   // sub_496bf0
-void slideHandler(TyreCar& car, Wheel& w);        // sub_4ac094
-void frictionCircle(TyreCar& car, Wheel& w);      // sub_4ac3af
-void wheelForce(TyreCar& car, Wheel& w);          // sub_4aca4f
+void rotateTurns(float x, float z, float turns, float& outX, float& outZ);
+void slideHandler(TyreCar& car, Wheel& w);
+void frictionCircle(TyreCar& car, Wheel& w);
+void wheelForce(TyreCar& car, Wheel& w);
 
 } // namespace lib4speed::physics

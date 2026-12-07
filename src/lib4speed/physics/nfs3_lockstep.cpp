@@ -60,7 +60,7 @@ void Nfs3Vehicle::lockstepLoad(const physics::GameMemory& m, int n)
     m_resetTimer = m.i32(car + 0x8a0);
     m_cooldown = m.i32(car + 0x524);
     for (uint32_t i = 0; i < 4; ++i)
-    {   // the wheel queries of the previous tick (sub_4299a0)
+    {   // the wheel queries of the previous tick
         const uint32_t q = car + 0x300 + 0x78 * i;
         m_wheelType[i] = -1;
         if (m.u32(q + 0x14) != 0 && m.u32(q + 0x18) != 0 && m_quads)
@@ -224,7 +224,7 @@ void Nfs3Vehicle::lockstep(const std::string& dumpFile, int from, int to)
     while (readTick(f, b))
     {
         apply(b, next.get());
-        // a reset calls sub_4a08c0 a second time within the tick (sub_428d60 -> 4a0aa0): that record is not a tick of its own
+        // a reset calls a second time within the tick : that record is not a tick of its own
         bool nested = false;
         while (mn.i32(0x7d3684) == m.i32(0x7d3684) && readTick(f, b)) { apply(b, next.get()); nested = true; }
         if (a.n >= from && a.n < to)

@@ -29,7 +29,7 @@ void loadCar(const GameMemory& m, uint32_t car, CarParams& p, CarWorld& w, CarSt
     p.driveSplitFront = m.f32(perf + 0x1d0); p.maxBrake = m.f32(perf + 0x1d8); p.brakeBias = m.f32(perf + 0x1dc); p.weightTransfer = m.f32(perf + 0x234); p.steerScale = m.f32(perf + 0x23c); p.gripScale = m.f32(perf + 0x248);
     p.stiffness = m.f32(perf + 0x24c); p.rollFactor = m.f32(perf + 0x254); p.yawFactor = m.f32(perf + 0x258); p.absOn = m.u8(perf + 0x1d4) != 0; p.driverGrip = m.f32(drv + 0x58); p.driverSkill = m.f32(drv + 0x54);
     p.massA = m.f32(car + 0xb0); p.massB = m.f32(car + 0x100);
-    p.playerCount = m.i32(0x6fd3b0); p.gameMode = m.i32(0x6fd3b8); p.flag6fd4a4 = m.i32(0x6fd4a4); p.flags6fd4fc = m.u8(0x6fd4fc); p.tick = m.i32(0x7d3684);
+    p.playerCount = m.i32(0x6fd3b0); p.gameMode = m.i32(0x6fd3b8); p.arcadeRace = m.i32(0x6fd4a4); p.raceOptionFlags = m.u8(0x6fd4fc); p.tick = m.i32(0x7d3684);
     d.driverSkill = p.driverSkill; d.playerCount = p.playerCount; d.gameMode = p.gameMode; pgd.tick = p.tick;
     // world
     w.contact = m.f32(car + 0x134); w.flag524 = int(m.u32(car + 0x524)); w.flag184 = int(m.u32(car + 0x184)); w.surface = m.i32(car + 0x160); w.airborne = m.u16(car + 0x164);
@@ -68,7 +68,7 @@ void storeCarState(const GameMemory& m, uint32_t car, const CarState& c, const C
     m.i32(car + 0x51c) = pg.controls.steer; m.u8(car + 0x50b) = pg.selector.state; m.u8(car + 0x506) = pg.selector.requested; m.u8(car + 0x507) = pg.selector.pending; m.u8(car + 0x50a) = pg.previousGear;
     m.u8(car + 0x50c) = pg.shiftUp; m.u16(car + 0x510) = pg.shiftTimer; m.u8(car + 0x50d) = pg.overRev;
     m.i32(car + 0x590) = c.engine.rpm; m.i32(car + 0x594) = c.engine.clutchSlip; m.i32(car + 0x598) = c.engine.rpmCut;
-    m.f32(car + 0x20c) = w.gripTick;   // the tick refreshes the car's surface grip from the table (first statement of sub_4ad7a3)
+    m.f32(car + 0x20c) = w.gripTick;   // the tick refreshes the car's surface grip from the table (first statement)
 }
 
 const std::vector<StateField>& tickOutputFields()
@@ -141,8 +141,8 @@ void dumpCarParams(const CarParams& p)
     std::printf("PF driverSkill %.9g\n", double(p.driverSkill));
     std::printf("PF playerCount %.9g\n", double(p.playerCount));
     std::printf("PF gameMode %.9g\n", double(p.gameMode));
-    std::printf("PF flag6fd4a4 %.9g\n", double(p.flag6fd4a4));
-    std::printf("PF flags6fd4fc %.9g\n", double(p.flags6fd4fc));
+    std::printf("PF arcadeRace %.9g\n", double(p.arcadeRace));
+    std::printf("PF raceOptionFlags %.9g\n", double(p.raceOptionFlags));
 }
 
 } // namespace lib4speed::physics

@@ -14,6 +14,7 @@
 #include "parity.h"
 #include "knock.h"
 #include "physics/nfs3_vehicle.h"
+#include "physics/original_data.h"
 #include "vehicle.h"
 
 #include <filesystem>
@@ -338,6 +339,9 @@ int main(int argc, char* argv[])
 
     Scene scene;
     std::string error;
+    // the values of the original that live in nfs3.exe (surface grip, clutch): from the game folder three levels above the track
+    if (!physics::loadOriginalData(std::filesystem::path(trackDir) / "../../.."))
+        (void)physics::originalData();   // falls back to $L4S_NFS3_DIR and the usual folders, warns when nothing is found
     if (!loadNfs3Scene(trackDir, scene, error))
     {
         std::fprintf(stderr, "track load failed: %s\n", error.c_str());
@@ -460,7 +464,7 @@ int main(int argc, char* argv[])
     std::vector<double> progTotal;
     Nfs3Vehicle vehicle;   // the ported NFS III physics (the old bicycle model stays in vehicle.h for reference)
     bool driveMode = false, freeCam = false;
-    // camera views of the original (measured at a standstill: mode ids poked into 0x6fbbc0, camera pose against the car): offsets in the car frame, forward / up / right (m), pitch (deg).
+    // camera views of the original (measured at a standstill: mode ids poked into, camera pose against the car): offsets in the car frame, forward / up / right (m), pitch (deg).
     // order of C: Heli (default chase), In Car, Bumper, Roof, High, Low; chase views keep the lag of the heading, In Car and Bumper are rigid
     struct CamView { const char* name; float fwd, up, right, pitch; bool chase; bool hideCar; bool dash; };
     static const CamView camViews[6] = {
