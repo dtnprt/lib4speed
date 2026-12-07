@@ -896,8 +896,11 @@ float positionSpeedFactor(const AiRoad& road, const AiCar& car)
 float catchUpFactor(const AiRoad& road, const AiCar& car)
 {
     (void)car;
-    if (!road.race.catchUp) return 1.0f;
-    return 1.0f;   // TODO: the catch up option (with the standings rows and the relocation) is not ported yet
+    // with the catch up option it reads the opponent's standings row; those rows are only filled with two or more
+    // human players (split screen / network messages). With one player the row is empty and the factor is exactly 1,
+    // as here. The split screen / network part (factor 1 + 0.03 * (2 - gap), relocation) is not ported.
+    if (!road.race.catchUp || road.race.playerCount < 2) return 1.0f;
+    return 1.0f;
 }
 
 void desiredSpeed(const AiRoad& road, const AiCar& car)
@@ -1865,6 +1868,25 @@ std::vector<int> pickDrivers(int32_t raceSeed, int firstIndex, int count)
         out.push_back(h);
     }
     return out;
+}
+
+void sortCars(AiRoad& road)
+{
+    AiRace& race = road.race;
+    auto insertion = [](std::vector<uint8_t*>& v, uint32_t key) {
+        for (size_t i = 1; i < v.size(); ++i)
+        {
+            uint8_t* c = v[i];
+            const int32_t k = AiCar{c}.i(key);
+            size_t j = i;
+            for (; j > 0 && k < AiCar{v[j - 1]}.i(key); --j) v[j] = v[j - 1];
+            v[j] = c;
+        }
+    };
+    insertion(race.bySlice, 0x1c);
+    if (road.reverse) std::reverse(race.bySlice.begin(), race.bySlice.end());
+    for (size_t k = 0; k < race.bySlice.size(); ++k) AiCar{race.bySlice[k]}.i(0x1fc) = int(k);
+    insertion(race.byProgress, 8);
 }
 
 } // namespace lib4speed::physics
