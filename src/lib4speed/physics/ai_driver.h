@@ -50,12 +50,17 @@ struct AiRace
     int arrestsToWin = -1;        // a human police car wins with this many arrests (car+0x2cc)
     const uint16_t* retired = nullptr;   // per slot: a split screen player who left the race (not ranked); may be null
     uint32_t* crtSeed = nullptr;  // the C library's rand() state; null: rand() gives 0
+    std::vector<uint8_t*> traffic;     // the traffic cars (category 0x10)
+    int32_t* hiddenCount = nullptr;    // cars hidden at the moment (traffic waiting to come back); may be null
+    bool noOncoming = false;           // a track setting: traffic only in the race direction
 };
 
 /* per track tuning of the opponents (set at the race start from the game mode and the race options) */
 struct AiTrackTuning
 {
-    int a = 0, b = 0, c = 0, d = 0;   // not understood yet (car+? readers to be ported)
+    int maxTraffic = 0;               // traffic cars on the road at the same time at most
+    int hideTicks = 0;                // a hidden traffic car waits up to this many brain ticks before it comes back
+    int c = 0, d = 0;                 // not understood yet
     float normal = 0, aggressive = 0, minSpeed = 0;   // speed scale for Normal / Aggressive opponents, a speed
 };
 struct AiTuningOptions
@@ -98,7 +103,11 @@ struct AiRoad
     std::function<void(uint8_t*)> tumble;            // the shared force step of a tipped / airborne car
     std::function<void(uint8_t*)> unported;          // the rare modes not ported yet (on rails, copying a car, finished); may be empty
     std::function<void(uint8_t*, uint8_t*)> unportedPoliceHit;   // a police car hit a racer (not ported); may be empty
-    std::function<void(uint8_t*)> unportedBrain;     // the brain's state 3 (set only by the player's own state task; not ported); may be empty
+    std::function<void(uint8_t*)> unportedBrain;
+    /* puts a car onto the road: slice, offset (16.16 fixed point: across, up, along in the slice's frame), facing backwards */
+    std::function<void(uint8_t*, int slice, const int32_t* offset, bool backwards)> placeCar;
+    std::function<bool(uint8_t*)> unportedPoliceSpawn;   // a hidden police car may come back (not ported); may be empty
+    std::function<void(uint8_t*)> unportedPoliceUnhide;  // a police car comes back (not ported); may be empty     // the brain's state 3 (set only by the player's own state task; not ported); may be empty
     std::function<bool(uint8_t*)> unportedGate;      // the brain's gate for traffic and police cars and for hidden cars (not ported); may be empty
     std::vector<uint8_t> speeds;  // the track's speeds file (speedsF.bin / speedsR.bin): planned speed (m/s) per two slices; empty: 64 everywhere
     float maxPlannedSpeed = 0;    // the largest of them
@@ -262,7 +271,28 @@ int crtRand(const AiRace& race);
 /* the race setup's choice of the opponents' drivers: for the racer at `index` (the humans come first) a start from the shuffle
  * table and the race seed (the system time in the game), then the next driver not used more often than the others (7 drivers) */
 std::vector<int> pickDrivers(int32_t raceSeed, int firstIndex, int count);
-void finishedRollOut(const AiCar& car);   // the motion of a finished racer (in the AI step)
+/* the same choice from n items (473360): the traffic models use it with the length of the track's list */
+std::vector<int> pickLeastUsed(int32_t raceSeed, int firstIndex, int count, int n);
+void finishedRollOut(const AiCar& car);
+/* traffic: hidden cars wait, come back ahead of a human (oncoming or with the race), go when no human is near */
+uint32_t smallRandom(const AiRace& race);                              // the game's 16 bit generator: (product & 0xffff00) >> 8
+int trafficHideTicks(const AiRoad& road);
+void hideCar(const AiRoad& road, const AiCar& car);
+void unhideCar(const AiRoad& road, const AiCar& car);
+bool nearHuman(const float* pos, const AiCar* human);                  // within 366 m (larger + 1/4 smaller of |dx|, |dz|)
+uint8_t* humanNearPoint(const AiRoad& road, const float* pos);
+uint8_t* humanNearSlice(const AiRoad& road, int slice);                // a human within 50 slices
+bool trafficMayReturn(const AiRoad& road, const AiCar& car);
+bool hiddenCarReturns(const AiRoad& road, const AiCar& car);
+bool trafficLeaves(const AiRoad& road, const AiCar& car);
+uint8_t* leastWatchedHuman(const AiRoad& road);
+void trafficSpawnSlice(const AiRoad& road, const AiCar& car);
+void trafficSpeed(const AiRoad& road, const AiCar& car);
+/* the traffic brain (state car+0x6dc: 1 drive, 3 police at work ahead, 4 stopped at the side) */
+void trafficBrain(const AiRoad& road, const AiCar& car);
+void trafficLane(const AiRoad& road, const AiCar& car);
+void trafficPutOnRoad(const AiRoad& road, const AiCar& car);
+void placeTraffic(const AiRoad& road, const AiCar& car);   // the motion of a finished racer (in the AI step)
 void initSlotTable(const AiRoad& road, const AiCar& car);              // the revenge values by the driver's pace (computer cars)
 void objectHitReaction(const AiRoad& road, const AiCar& car);           // slow and hit: back up
 void wallHitReaction(const AiRoad& road, const AiCar& car, const float* wallNormal);   // the same when the wall is ahead

@@ -17,7 +17,7 @@ public:
     /* the track folder holds tr<nn>.col (the virtual road) and speedsf.bin / speedsr.bin (the planned speeds) */
     bool init(const std::string& trackFolder, int trackNumber, bool reverse, std::string& error);
     /* slot 0 is the human player; the others drive by the AI (driver: index into the game's 14 drivers) */
-    void addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, int driver);
+    void addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, int driver, bool traffic = false);
     void setRaceStarted(bool started);
     void setLaps(int laps) { m_road.race.laps = laps; }
     int rank(size_t slot) { return slot < m_cars.size() ? car(slot).i(0x2bc) : 0; }   // 1 = leading; 0 = not ranked
@@ -26,7 +26,7 @@ public:
     size_t size() const { return m_cars.size(); }
 
 private:
-    struct Car { Nfs3Vehicle* vehicle; bool computer; uint32_t rec, perf, config, state; };
+    struct Car { Nfs3Vehicle* vehicle; bool computer; uint32_t rec, perf, config, state; bool placed = false; };
     uint32_t alloc(uint32_t bytes);
     void forceStep(size_t slot);
     void hitReaction(size_t slot, int kind, float impulse, const Nfs3Vehicle* other, const float* normal);
@@ -38,6 +38,7 @@ private:
     std::vector<Car> m_cars;
     AiRoad m_road;
     uint32_t m_random = 0x1234, m_randomLast = 0;
+    int32_t m_hidden = 0;                // cars hidden at the moment
     uint32_t m_crtSeed = 1;              // the C library's rand() state (srand default)
     int m_tick = 0x400;                  // the game's 64 Hz counter
 };

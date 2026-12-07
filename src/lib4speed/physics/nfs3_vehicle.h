@@ -59,6 +59,12 @@ public:
     /* the category of the car (car+0x200): a computer driven car (no flag 4) runs the other branches of the move task: doubled down force, the frame
      * from the body axes when upright, no force coupling at take-off, its own reset timer; it reacts to hits (kind 0 object, 1 wall with its normal, 2 car) */
     void setComputer(bool computer) { m_human = !computer; }
+    /* puts the car onto a road slice (offset in the slice's frame: across, up, along), at rest, optionally facing backwards */
+    void placeAt(int slice, const glm::vec3& offset, bool backwards);
+    void readAiMotion(const uint8_t* rec);   // only the velocity and the rotation from the record
+    /* a hidden car (traffic waiting to come back) takes no part: no tick, no drawing, no collisions */
+    void setActive(bool active) { m_active = active; }
+    bool active() const { return m_active; }
     void setHitReaction(std::function<void(int kind, float impulse, const Nfs3Vehicle* other, const float* normal)> f) { m_hitReaction = std::move(f); }
 
     glm::mat4 matrix() const;                                 // car origin -> world (viewer coordinates, +x left, +y up, +z front), origin 0.65 above the ground
@@ -100,6 +106,7 @@ private:
     void tick(const VehicleInput& input);
     void carContacts(glm::vec3& originG);   // as seen from the earlier car: after its own collision task
     bool userReset();                       // the reset the driver asks for, then 32 ticks without another one
+    void placeOnSlice(glm::vec3& originG, int slice, const glm::vec3& offset, bool backwards);
     void placeOnRoad(glm::vec3& originG);   // five slices ahead, above the road, aligned with it and at rest
     void settleDrive(const glm::vec3& vel);
     void queryGround(physics::CarWorld& world);
@@ -186,6 +193,7 @@ private:
     std::function<void()> m_forceStep, m_beforeTick;
     std::function<void(int, float, const Nfs3Vehicle*, const float*)> m_hitReaction;
     bool m_human = true;                    // car+0x200 flag 4
+    bool m_active = true;                   // car+0x89
     const Nfs3Vehicle* m_lastHitCar = nullptr;   // car+0x16c
     glm::vec3 m_tickNormal{0, 1, 0};
     float m_tickNDotUp = 1.f;

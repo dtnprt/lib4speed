@@ -294,10 +294,13 @@ int main(int argc, char* argv[])
     bool shadeOn = true;
     int paintIndex = 0, benchFrames = 0;
     bool noDrive = false, driveTest = false, autopilot = false;
-    int opponents = std::getenv("L4S_OPPONENTS") ? std::atoi(std::getenv("L4S_OPPONENTS")) : 0;   // --opponents <n>: cars driven by the autopilot logic (a stand-in until the original's AI is ported)
+    int opponents = std::getenv("L4S_OPPONENTS") ? std::atoi(std::getenv("L4S_OPPONENTS")) : 0;
+    bool traffic = std::getenv("L4S_TRAFFIC") != nullptr;   // --traffic: the free places of the 8 fill with traffic (the game's traffic option)   // --opponents <n>: cars driven by the autopilot logic (a stand-in until the original's AI is ported)
     std::string replayInput, replayStart, traceOut, lockstepDump;
     int replayTicks = 600;
     int weather = 0;
+    int32_t raceSeed = 0;
+    int trafficCars = 0;   // scene.cars after the opponents
     bool manual = false;
     float shotAt = 0.f;   // --shot-at <s>: fixed 1/60 s steps, screenshot at this virtual time (with L4S_DRIVE_SCRIPT="UP:0-12,LEFT:6-8" for scripted key presses)   // --free: no driving model, the car only stands (wheel demo keys)
     bool lightsOn = false;   // key L: lights on/off, the pop-up headlights of the Corvette, F355 and Diablo go up and down
@@ -328,6 +331,7 @@ int main(int argc, char* argv[])
         else if (a == "--replay-ticks") replayTicks = std::atoi(next());
         else if (a == "--autopilot") autopilot = true;
         else if (a == "--opponents") opponents = std::atoi(next());
+        else if (a == "--traffic") traffic = true;
         else if (a == "--shot-at") shotAt = float(std::atof(next()));
         else if (a == "--bench") benchFrames = std::atoi(next());
         else if (a == "--car-tex-scale") setCarTextureScale(std::atoi(next()));
@@ -363,6 +367,8 @@ int main(int argc, char* argv[])
             carPos[i] = scene.startPosition[i] + scene.startUp[i] * (-3.f + 0.65f);
         if (!addNfs3Car(scene, carDir, carPos, scene.startForward, scene.startUp, error))
             std::fprintf(stderr, "car load failed (%s): %s\n", carName.c_str(), error.c_str());
+        raceSeed = std::getenv("L4S_RACE_SEED") ? int32_t(std::atoi(std::getenv("L4S_RACE_SEED")))   // the game's race seed is the system time; 1233 = the snapshot race
+                                                : int32_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() & 0x7fffffff);
         static const char* const oppModels[] = {"diab", "f355", "cout", "amd7", "jxk8", "merc", "sl60", "elni", "peln", "scig"};
         for (int i = 0; i < opponents; ++i)   // stand-in opponents (cars of the original's list; the player's model is skipped)
         {
@@ -370,6 +376,21 @@ int main(int argc, char* argv[])
             if (m == carName) m = oppModels[(i + 3) % 10];
             if (!addNfs3Car(scene, trackDir + "/../../carmodel/" + m, carPos, scene.startForward, scene.startUp, error))
                 std::fprintf(stderr, "opponent load failed (%s): %s\n", m.c_str(), error.c_str());
+        }
+        const std::string folder = std::filesystem::path(trackDir).filename().string();
+        const int trackNo = folder.size() > 3 ? int(std::strtol(folder.c_str() + 3, nullptr, 16)) : 0;
+        if (traffic && opponents > 0 && opponents < 7 && !SDL_getenv("L4S_STANDIN") && trackNo >= 0 && trackNo < 11)
+        {   // the traffic cars of the track's list : the least used ones from a start of the shuffle table
+            const std::vector<uint8_t>& list = physics::originalData().trafficModels[trackNo];
+            const int want = 7 - opponents;
+            const std::vector<int> picks = physics::pickLeastUsed(raceSeed, 1 + opponents, want, int(list.size()));
+            for (int k = 0; k < want && !list.empty(); ++k)
+            {
+                char name[32];
+                std::snprintf(name, sizeof(name), "traffic/%04d", int(list[size_t(picks[size_t(k)])]) - 50);
+                if (addNfs3Car(scene, trackDir + "/../../carmodel/" + name, carPos, scene.startForward, scene.startUp, error)) ++trafficCars;
+                else std::fprintf(stderr, "traffic load failed (%s): %s\n", name, error.c_str());
+            }
         }
     }
     if (const char* sheet = SDL_getenv("L4S_DUMP_TEXSHEET"))   // contact sheet of all texture layers (debug)
@@ -547,15 +568,14 @@ int main(int argc, char* argv[])
                 earlier.push_back(ov.get());
                 if (useAi)
                 {
-                    static const std::vector<int> drivers = [] {   // the game's pick from its race seed (the system time); L4S_RACE_SEED fixes it (1233 gives 5 1 4 6 0 3 2)
-                        const char* fixed = std::getenv("L4S_RACE_SEED");
-                        const int32_t seed = fixed ? int32_t(std::atoi(fixed))
-                                                   : int32_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() & 0x7fffffff);
+                    static const std::vector<int> drivers = [raceSeed] {   // the game's pick from its race seed (L4S_RACE_SEED=1233 gives 5 1 4 6 0 3 2)
+                        const int32_t seed = raceSeed;
                         std::vector<int> d = physics::pickDrivers(seed, 1, 7);
                         if (std::getenv("L4S_AI_TRACE")) { std::printf("race seed %d drivers", seed); for (int v : d) std::printf(" %d", v); std::printf("\n"); }
                         return d;
                     }();
-                    aiWorld.addCar(ov.get(), os, true, drivers[size_t(i - 1) % drivers.size()]);
+                    const bool isTraffic = int(i) > int(scene.cars.size()) - 1 - trafficCars;
+                    aiWorld.addCar(ov.get(), os, true, drivers[size_t(i - 1) % drivers.size()], isTraffic);
                 }
                 opps.push_back(std::move(ov));
                 oppWheelSpin.push_back(0.f);
@@ -839,7 +859,7 @@ int main(int argc, char* argv[])
                     if (stuckT[i] > 2.5f) { ov.respawn(); stuckT[i] = 0.f; }
                 }
                 ov.step(dt, oin);
-                const glm::mat4 om = ov.matrix();
+                const glm::mat4 om = ov.active() ? ov.matrix() : glm::scale(glm::mat4(1.f), glm::vec3(0.f));   // a hidden car is not drawn
                 backend->setModelMatrix(oc.bodyModel, glm::value_ptr(om));
                 for (int w = 0; w < oc.wheels; ++w)
                 {
@@ -847,6 +867,7 @@ int main(int argc, char* argv[])
                     glm::mat4 m = om * glm::translate(glm::mat4(1.f), glm::vec3(oc.wheelCentre[w][0], oc.wheelCentre[w][1], oc.wheelCentre[w][2]));
                     if (oc.wheelFront[w]) m = glm::rotate(m, ov.steerAngle(), glm::vec3(0, 1, 0));
                     m = glm::rotate(m, oppWheelSpin[i], glm::vec3(1, 0, 0));
+                    if (!ov.active()) m = om;
                     backend->setModelMatrix(oc.wheelModel[w], glm::value_ptr(m));
                 }
                 for (int l = 0; l < oc.lamps; ++l) backend->setModelMatrix(oc.lampModel[l], glm::value_ptr(om));
@@ -924,7 +945,7 @@ int main(int argc, char* argv[])
             {   // race position: unwrapped road index of every car (a stand-in for the original's race logic)
                 const int n = std::max(1, int(road.size()));
                 std::vector<const Nfs3Vehicle*> all{&vehicle};
-                for (const auto& o : opps) all.push_back(o.get());
+                for (size_t k = 0; k + size_t(trafficCars) < opps.size(); ++k) all.push_back(opps[k].get());   // the racers, no traffic
                 if (progLast.size() != all.size()) { progLast.assign(all.size(), -1); progTotal.assign(all.size(), 0.0); }
                 for (size_t k = 0; k < all.size(); ++k)
                 {
