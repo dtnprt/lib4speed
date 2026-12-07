@@ -34,17 +34,52 @@ bool SoundBank::load(const std::vector<uint8_t>& b)
         bool inZone = false;
         auto flush = [&] {
             if (!sample.count(0x85) || !sample.count(0x88)) return;
-            if (sample.count(0x83) && sample[0x83] != 0) { sample.clear(); return; }   // compressed (codec 7, EA ADPCM): not read yet
+            const int codec = sample.count(0x83) ? int(sample[0x83]) : 0;
+            if (codec != 0 && codec != 7) { sample.clear(); return; }
             std::map<int, int64_t> t = patch;
             for (auto& [k, v] : zone) t[k] = v;
             SoundZone z;
             z.channels = sample.count(0x82) ? int(sample[0x82]) : 1;
             z.rate = sample.count(0x84) ? int(sample[0x84]) : 22050;
             const size_t frames = size_t(sample[0x85]), data = size_t(sample[0x88]);
-            const size_t bytes = frames * size_t(z.channels) * 2;
-            if (data + bytes > b.size() || z.channels < 1 || z.channels > 2) return;
-            z.pcm.resize(frames * size_t(z.channels));
-            std::memcpy(z.pcm.data(), &b[data], bytes);
+            if (z.channels < 1 || z.channels > 2) return;
+            if (codec == 7)
+            {   // EA XA ADPCM (iSNDconvertsample, mono / stereo): 28 samples per frame of 15 bytes (stereo: 30),
+                // sample = (c_old * h2 + c_new * h1 + (nibble << (20 - shift))) >> 8, cut to 16 bits
+                static const int coefOld[4] = {0, 0, -208, -220}, coefNew[4] = {0, 240, 460, 392};
+                const size_t blocks = (frames + 27) / 28, frameBytes = z.channels == 2 ? 30 : 15;
+                if (data + blocks * frameBytes > b.size()) return;
+                z.pcm.assign(blocks * 28 * size_t(z.channels), 0);
+                int h1[2] = {0, 0}, h2[2] = {0, 0};
+                for (size_t k = 0; k < blocks; ++k)
+                {
+                    const uint8_t* f = &b[data + k * frameBytes];
+                    int ci[2], sh[2];
+                    const uint8_t* nib;
+                    if (z.channels == 2) { ci[0] = f[0] >> 4; ci[1] = f[0] & 15; sh[0] = f[1] >> 4; sh[1] = f[1] & 15; nib = f + 2; }
+                    else { ci[0] = ci[1] = f[0] >> 4; sh[0] = sh[1] = f[0] & 15; nib = f + 1; }
+                    for (int n = 0; n < 28; ++n)
+                        for (int c = 0; c < z.channels; ++c)
+                        {
+                            const int byte = z.channels == 2 ? nib[n] : nib[n >> 1];
+                            const int v4 = z.channels == 2 ? (c == 0 ? byte >> 4 : byte & 15) : ((n & 1) ? byte & 15 : byte >> 4);
+                            const int signedNib = v4 >= 8 ? v4 - 16 : v4;
+                            const int idx = ci[c] & 3;
+                            const int32_t acc = coefOld[idx] * h2[c] + coefNew[idx] * h1[c] + int32_t(uint32_t(signedNib) << (20 - std::min(sh[c], 20)));
+                            const int16_t out = int16_t(uint16_t(uint32_t(acc >> 8)));
+                            h2[c] = h1[c]; h1[c] = out;
+                            z.pcm[(k * 28 + size_t(n)) * size_t(z.channels) + size_t(c)] = out;
+                        }
+                }
+                z.pcm.resize(frames * size_t(z.channels));
+            }
+            else
+            {
+                const size_t bytes = frames * size_t(z.channels) * 2;
+                if (data + bytes > b.size()) return;
+                z.pcm.resize(frames * size_t(z.channels));
+                std::memcpy(z.pcm.data(), &b[data], bytes);
+            }
             if (sample.count(0x86) && sample.count(0x87)) { z.loopStart = int(sample[0x86]); z.loopEnd = int(sample[0x87]); }
             const int root = t.count(0x07) ? int(t[0x07]) : 60;
             z.baseCents = (t.count(0x10) ? int(t[0x10]) : 0) - (root - 60) * 100;
