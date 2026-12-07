@@ -1,0 +1,8 @@
+build*/
+.vscode/
+.idea/
+**/__pycache__/
+*.pyc
+# screenshots / debug dumps written by the viewer (F9)
+lib4speed_*.png
+lib4speed_*.txt

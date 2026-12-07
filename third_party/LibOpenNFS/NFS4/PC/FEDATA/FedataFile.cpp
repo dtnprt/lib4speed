@@ -1,0 +1,48 @@
+#include "FedataFile.h"
+
+
+#include <Common/Logging.h>
+
+namespace LibOpenNFS::NFS4 {
+    bool FedataFile::Load(std::string const &fedataPath, FedataFile &fedataFile) {
+        std::ifstream fedata(fedataPath, std::ios::in | std::ios::binary);
+
+        bool const loadStatus{fedataFile._SerializeIn(fedata)};
+        fedata.close();
+
+        return loadStatus;
+    }
+
+    void FedataFile::Save(std::string const &fedataPath, FedataFile &fedataFile) {
+        std::ofstream fedata(fedataPath, std::ios::out | std::ios::binary);
+        fedataFile._SerializeOut(fedata);
+    }
+
+    bool FedataFile::_SerializeIn(std::ifstream &ifstream) {
+        // TODO: Hugely incomplete. Old style parser shoehorned into new format, need all structs. No seekg. /AS
+        // Go get the offset of car name
+        uint32_t menuNameOffset = 0;
+        ifstream.seekg(MENU_NAME_FILEPOS_OFFSET, std::ios::beg);
+        onfs_check(safe_read(ifstream, menuNameOffset));
+        ifstream.seekg(menuNameOffset, std::ios::beg);
+        onfs_check(std::getline(ifstream, menuName, '\0'));
+
+        // Jump to location of FILEPOS table for car colour names
+        ifstream.seekg(COLOUR_TABLE_OFFSET, std::ios::beg);
+        // Read that table in
+        uint32_t colourNameOffset;
+        onfs_check(safe_read(ifstream, colourNameOffset));
+
+        std::string colourName;
+        ifstream.seekg(colourNameOffset, std::ios::beg);
+        while (std::getline(ifstream, colourName, '\0')) {
+            primaryColourNames.emplace_back(colourName.begin(), colourName.end());
+        }
+
+        return true;
+    }
+
+    void FedataFile::_SerializeOut(std::ofstream &ofstream) {
+        ASSERT(false, "Fedata output serialization is not currently implemented");
+    }
+}
