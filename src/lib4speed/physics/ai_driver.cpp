@@ -2081,6 +2081,28 @@ void trafficSpeed(const AiRoad& road, const AiCar& car)
     if (car.aiFlags() & 0x10) car.b(0x7b3) ^= 0x80;
 }
 
+void gridPlace(const AiRoad& road, int index, int racers, int& slice, int32_t offset[3])
+{
+    slice = road.reverse ? (racers - 1 - index) * 3 + 1 : index * 3 + 1;
+    int odd = index & 1;
+    if (road.reverse) odd = !odd;
+    bool rightOnly;
+    if (road.trackId < 11)
+        rightOnly = road.trackId >= 0 && road.trackId < 9 && road.tuning[size_t(road.trackId)].c != 0;
+    else
+        rightOnly = (road.slice(1)[0x13] & 0xf) == 0;
+    const uint8_t* sl = road.slice(slice);
+    const int32_t wr = int32_t(uint32_t(sl[0x1b]) << 15), wl = int32_t(uint32_t(sl[0x17]) << 15);
+    int32_t x;
+    if (rightOnly)
+    {   // both columns on the right half of the road
+        const int32_t base = int32_t((sl[0x13] & 0xf) / 2) * wr;
+        x = odd ? base + wr / 2 : base - wr / 2;
+    }
+    else x = odd ? wr / 2 : -wl / 2;   // one column in each half
+    offset[0] = x; offset[1] = 0x8000; offset[2] = 0;
+}
+
 int stoppedTrafficCount(const AiRoad& road)
 {
     int n = 0;

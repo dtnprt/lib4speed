@@ -584,6 +584,7 @@ int main(int argc, char* argv[])
                 for (uint32_t r : oc.headGlowRanges) backend->setRangeEnabled(r, false);
                 for (uint32_t r : oc.tailGlowRanges) backend->setRangeEnabled(r, false);
             }
+            if (useAi) aiWorld.placeOnGrid();   // the start grid of the original : every third slice, alternating columns
             driveMode = true;
             camDir = road.point(0).forward;
             vehicle.setWeather(getenv("L4S_WEATHER") ? std::atoi(getenv("L4S_WEATHER")) : weather < 0 ? trackWeatherType(trackDir) : weather);

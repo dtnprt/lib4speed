@@ -20,6 +20,9 @@ public:
     void addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, int driver, bool traffic = false);
     void setRaceStarted(bool started);
     void setLaps(int laps) { m_road.race.laps = laps; }
+    /* for the racers (in the order they were added, the humans first): the start grid, one car every
+       third slice, the columns alternating */
+    void placeOnGrid();
     int rank(size_t slot) { return slot < m_cars.size() ? car(slot).i(0x2bc) : 0; }   // 1 = leading; 0 = not ranked
     void tick();   // the global part of a game tick: run it once before the cars tick (it is the player's before-tick hook)
     AiCar car(size_t slot) { return AiCar{m_mem.data() + m_cars[slot].rec}; }
