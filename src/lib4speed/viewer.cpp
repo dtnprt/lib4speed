@@ -301,6 +301,8 @@ int main(int argc, char* argv[])
     int weather = 0;
     int32_t raceSeed = 0;
     int trafficCars = 0;   // scene.cars after the opponents
+    std::string carDirForSound;
+    float soundRedline = 6000.f;
     bool manual = false;
     float shotAt = 0.f;   // --shot-at <s>: fixed 1/60 s steps, screenshot at this virtual time (with L4S_DRIVE_SCRIPT="UP:0-12,LEFT:6-8" for scripted key presses)   // --free: no driving model, the car only stands (wheel demo keys)
     bool lightsOn = false;   // key L: lights on/off, the pop-up headlights of the Corvette, F355 and Diablo go up and down
@@ -362,6 +364,7 @@ int main(int argc, char* argv[])
     if (carName != "none")
     {
         const std::string carDir = trackDir + "/../../carmodel/" + carName;
+        carDirForSound = carDir;
         float carPos[3];   // the camera start is 3 units above the road: put the car on the road (its origin is about 0.65 above the ground)
         for (int i = 0; i < 3; ++i)
             carPos[i] = scene.startPosition[i] + scene.startUp[i] * (-3.f + 0.65f);
@@ -537,6 +540,8 @@ int main(int argc, char* argv[])
         if (loadCarSpec(scene.cars[0].specPath, spec, specError))
         {
             ground.build(scene.groundTriangles, scene.groundNormals, scene.groundSurface, scene.groundOrigins);
+            soundRedline = float(spec.redlineRpm);
+            if (sound.active() || SDL_getenv("L4S_SOUND_DUMP")) sound.loadCar(carDirForSound);
             vehicle.setManualGearbox(manual || getenv("L4S_MANUAL") != nullptr);
             vehicle.init(spec, &road, road.point(0).position, road.point(0).forward, &ground);
             trackQuads.set(scene.trackQuads, scene.trackSlices);
@@ -791,10 +796,14 @@ int main(int argc, char* argv[])
                 skids.upload(*backend);
                 {
                     SoundParams sp;
-                    sp.rpm = vehicle.rpm(); sp.redline = 6000.f; sp.throttle = lastInput.throttle; sp.speed = vehicle.speed();
+                    sp.rpm = vehicle.rpm(); sp.redline = soundRedline; sp.throttle = lastInput.throttle; sp.speed = vehicle.speed();
+                    sp.pedal = vehicle.pedalByte(); sp.airTicks = vehicle.airTicks();
                     sp.tyreSlide = vehicle.airborne() ? 0.f : std::min(1.f, std::max(0.f, std::max(vehicle.slideFront(), vehicle.slideRear()) - 2.f) / 6.f) * std::min(1.f, std::max(0.f, std::fabs(vehicle.speed()) - 6.f) / 10.f);
                     sp.impact = vehicle.takeImpact(); sp.airborne = vehicle.airborne();
-                    sound.set(sp);
+                    sound.set(sp, dt);
+                    static std::FILE* soundDump = SDL_getenv("L4S_SOUND_DUMP") ? std::fopen(SDL_getenv("L4S_SOUND_DUMP"), "wb") : nullptr;
+                    if (soundDump) { sound.renderToFile(soundDump, dt); std::fflush(soundDump); }
+                    if (SDL_getenv("L4S_SOUND_TRACE")) std::printf("SND rpm %.0f pedal %d air %d\n", double(sp.rpm), sp.pedal, sp.airTicks);
                 }
                 steer = vehicle.steerAngle();
                 carSpeed = vehicle.speed();
