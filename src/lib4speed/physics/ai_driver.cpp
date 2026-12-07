@@ -1670,4 +1670,69 @@ void brain(const AiRoad& road, const AiCar& car)
     car.i(0x704) = tick;
 }
 
+void initSlotTable(const AiRoad& road, const AiCar& car)
+{
+    if ((car.category() & 4) || !road.race.restartCounts) return;
+    int32_t* t = road.race.restartCounts + 5 * car.slot();
+    const float k = 0.939999998f;
+    std::memcpy(&t[-1], &k, 4);
+    t[0] = 0;
+    int hits = 15, length = 60, style;
+    switch (originalData().driverPace[driverIndex(road, car)])
+    {
+    case 0: length = 0x40; style = 5; hits = 110; break;
+    case 1: length = 0x60; style = 4; hits = 100; break;
+    case 3: length = 0x80; style = 1; hits = 20; break;
+    case 4: length = 0x80; style = 1; break;
+    case 5: length = 0xc0; style = 1; hits = 10; break;
+    default: length = 0x60; style = 3; hits = 60; break;
+    }
+    t[1] = hits;
+    t[2] = length;
+    if (road.race.skill == 1) style -= 1;
+    t[3] = style;
+}
+
+void objectHitReaction(const AiRoad& road, const AiCar& car)
+{
+    if ((car.i(0x168) & 0x7fffffff) == 0 || !(double(car.trackSpeed()) < 10.0)) return;
+    setBacking(road, car, 2, 0x80);
+}
+
+void wallHitReaction(const AiRoad& road, const AiCar& car, const float* wallNormal)
+{
+    if ((car.i(0x168) & 0x7fffffff) == 0 || !(double(car.trackSpeed()) < 10.0)) return;
+    if (!(double(dotX(car.v(0xd8), wallNormal)) < -0.5)) return;   // the wall is ahead
+    setBacking(road, car, 2, 0x80);
+}
+
+void carHitReaction(const AiRoad& road, const AiCar& car)
+{
+    uint8_t* otherRec = road.record(uint32_t(car.i(0x16c)));
+    if (!otherRec) return;
+    const AiCar other{otherRec};
+    const AiRace& race = road.race;
+    if ((other.category() & 1) && (car.category() & 0x20) && car.i(0x168) > 0x40000000 && road.unportedPoliceHit) road.unportedPoliceHit(car.r, otherRec);
+    if (!race.demo && car.i(0x6e4) <= 0 && (other.category() & 4) && (car.category() & 8) && !(other.category() & 0x20) && race.skill == 1
+        && !farAheadOfPlayer(road, car, 100))
+    {   // an aggressive driver hit by a human often enough takes revenge: it follows him for a while
+        car.i(0x6e4) = 0;
+        if (road.address(otherRec) != car.followed()) { car.i(0x6e8) = 0; car.followed() = road.address(otherRec); }
+        ++car.i(0x6e8);
+        if (race.restartCounts && car.i(0x6e8) > race.restartCounts[5 * car.slot() + 1])
+        {
+            car.i(0x6e8) = 0;
+            car.i(0x6e4) = race.restartCounts[5 * car.slot() + 2];
+        }
+        if ((other.category() & 8) && (race.gameMode == 1 || race.gameMode == 2)) car.i(0x6e4) = 0;
+    }
+    if (!(car.category() & 2)) return;
+    const int imp = int(std::nearbyint(car.f(0x168)));
+    int d;
+    if ((other.category() & 0x20) && (other.category() & 4)) d = imp << 4;
+    else if (other.category() & 4) d = imp * 2 * 7;
+    else d = imp * 7;
+    car.i(0x65c) = race.tick + d;
+}
+
 } // namespace lib4speed::physics

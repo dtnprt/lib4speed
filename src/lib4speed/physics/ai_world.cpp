@@ -134,7 +134,13 @@ void AiWorld::addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, i
     (computer ? race.opponents : race.humans).push_back(m_mem.data() + c.rec);
     race.humanCount = int(race.humans.size());
     race.playerCount = race.humanCount;
-    if (computer) vehicle->setForceStep([this, slot] { forceStep(slot); });
+    vehicle->setComputer(computer);
+    if (computer)
+    {
+        initSlotTable(m_road, r);   // from the race setup
+        vehicle->setForceStep([this, slot] { forceStep(slot); });
+        vehicle->setHitReaction([this, slot](int kind, float impulse, const Nfs3Vehicle* other, const float* normal) { hitReaction(slot, kind, impulse, other, normal); });
+    }
     else if (slot == 0) vehicle->setBeforeTick([this] { tick(); });
 }
 
@@ -164,6 +170,25 @@ void AiWorld::tick()
         }
         std::printf("\n");
         std::fflush(stdout);
+    }
+}
+
+void AiWorld::hitReaction(size_t slot, int kind, float impulse, const Nfs3Vehicle* other, const float* normal)
+{
+    Car& c = m_cars[slot];
+    uint8_t* rec = m_mem.data() + c.rec;
+    c.vehicle->writeAiRecord(rec);
+    const AiCar r{rec};
+    r.f(0x168) = impulse;
+    r.i(0x16c) = 0;
+    for (const Car& o : m_cars)
+        if (o.vehicle == other) r.i(0x16c) = int32_t(o.rec);
+    if (kind == 0) objectHitReaction(m_road, r);
+    else if (kind == 1) wallHitReaction(m_road, r, normal);
+    else if (r.i(0x16c))
+    {
+        objectHitReaction(m_road, r);
+        carHitReaction(m_road, r);
     }
 }
 
