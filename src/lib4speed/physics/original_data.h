@@ -12,6 +12,8 @@ struct OriginalData
     int clutchSlipRate[8];    // rpm change per tick while the clutch slips, per gear
     float aiSurfaceGrip[16][3];   // grip the computer drivers see, per road surface type and weather (dry, wet, snow?)
     int driverStyle[14];      // behaviour class (0..2) of each computer driver
+    int driverSteady[14];     // 0: the driver's pace varies over time
+    int driverPace[14];       // 0..2 (and more): how close to the planned speed the driver goes
     bool fromGame = false;    // false: neutral values, nfs3.exe was not found or not recognised
 };
 

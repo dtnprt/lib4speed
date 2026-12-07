@@ -651,4 +651,1017 @@ void aiStep(const AiRoad& road, const AiCar& car, AiStep& step)
     dispatchMotionMode(road, car, step);
 }
 
+float halfWidthAcrossRoad(const AiCar& car)
+{
+    const float* across = car.roadBasis();
+    const float* ax = car.axes();
+    float w = std::fabs(dotX(across, ax)) * car.f(0x114);
+    w = std::fabs(dotX(across, ax + 3)) * car.f(0x118) + w;
+    return std::fabs(dotX(across, ax + 6)) * car.f(0x11c) + w;
+}
+
+float lateralPositionOnSlice(const AiRoad& road, const AiCar& car)
+{
+    float c[3], d[3];
+    sliceCentre(road, car.slice(), c);
+    for (int k = 0; k < 3; ++k) d[k] = car.position()[k] - c[k];
+    return dotX(car.roadBasis(), d);
+}
+
+int laneAt(const AiRoad& road, int slice, float lateral)
+{
+    const uint8_t* rec = road.slice(slice);
+    const bool left = 0 > lateral;
+    const float side = float(double(int32_t(uint32_t(rec[left ? 0x17 : 0x1b]) << 15)) * kFixed);   // the side's width (m)
+    const int quarters = int(std::nearbyint(side * 4.0f));
+    const float perLane = quarters > 0 && quarters < 80 ? 4.0f / float(quarters) : 0.0f;   // the original's table of 4 / n (entry 0 is 0)
+    int lane = (left ? 6 : 7) + int(std::nearbyint(perLane * lateral));
+    if (lane < 0) lane = 0;
+    if (lane > 13) lane = 13;
+    return lane;
+}
+
+int headingOf(const float frame[9])
+{
+    const float turns = float(std::atan2(double(frame[6]), double(frame[8])) * 0.159154958);
+    return int(std::trunc(double(turns) * 1024.0));
+}
+
+void trackPosition(const AiRoad& road, const AiCar& car)
+{
+    car.f(0x21c) = halfWidthAcrossRoad(car);
+    car.lateralPosition() = lateralPositionOnSlice(road, car);
+    car.lane() = laneAt(road, car.slice(), car.lateralPosition());
+    car.headingFixed() = headingOf(car.v(0x190));
+    const float along = dotX(car.velocity(), car.roadBasis() + 6);
+    car.f(0x7c0) = along;
+    car.trackSpeed() = 0 < along ? along : -along;
+    const uint8_t* rec = road.slice(car.slice());
+    float fwd[3];
+    for (int k = 0; k < 3; ++k) fwd[k] = float(double(int32_t(uint32_t(int8_t(rec[0x14 + k])) << 9)) * kFixed);
+    const bool backwards = !(0 < dotX(car.axes() + 6, fwd));
+    car.i(0x5f4) = int(road.reverse) ^ int(backwards);
+}
+
+std::array<AiTrackTuning, 9> buildAiTrackTuning(const AiTuningOptions& o)
+{
+    // converted from the original's initialiser with tools/lab/convert_ai_tuning.py (game mode, per track)
+    std::array<AiTrackTuning, 9> t{};
+    float delta = 0;   // the race options make the opponents of the modes 1 and 2 a little slower
+    if (o.option4c8) delta = -0.00499999989f;
+    if (o.option4cc) delta = delta + -0.00499999989f;
+    if (o.option4c4) delta = delta + -0.00499999989f;
+    if (o.reverse) delta = delta + -0.00499999989f;
+    auto set = [&](int i, int a, int b, int c, int d, float normal, float aggressive, float minSpeed) {
+        AiTrackTuning& r = t[size_t(i)];
+        if (o.option4fc8) { r.a = 15; r.b = 0; } else { r.a = a; r.b = b; }
+        r.c = c; r.d = d; r.normal = normal; r.aggressive = aggressive; r.minSpeed = minSpeed;
+    };
+    switch (o.gameMode)
+    {
+    case 0:
+        set(0, 8, 40, 0, 1, 0.8199999928474426f, 0.9399999976158142f, 13.410900115966797f);
+        set(1, 6, 120, 0, 1, 0.8399999737739563f, 0.9599999785423279f, 13.410900115966797f);
+        set(2, 9, 80, 0, 1, 0.8399999737739563f, 0.9599999785423279f, 13.410900115966797f);
+        set(3, 5, 100, 0, 1, 0.8199999928474426f, 0.9399999976158142f, 13.410900115966797f);
+        set(4, 7, 40, 0, 1, 0.8399999737739563f, 0.9599999785423279f, 13.410900115966797f);
+        set(5, 6, 120, 0, 1, 0.8199999928474426f, 0.9399999976158142f, 13.410900115966797f);
+        set(6, 5, 80, 0, 1, 0.8399999737739563f, 0.9599999785423279f, 13.410900115966797f);
+        set(7, 5, 80, 0, 1, 0.8199999928474426f, 0.9399999976158142f, 13.410900115966797f);
+        set(8, 12, 20, 0, 1, 0.8399999737739563f, 0.9599999785423279f, 13.410900115966797f);
+        break;
+    case 1:
+        if (o.mode470 == 1)
+        {
+            set(0, 0, 0, 0, o.mode470, 0, float((delta + 0.98)), 13.410900115966797f);
+            set(1, 0, 0, 0, 1, 0, float((double(delta) + 0.99)), 13.410900115966797f);
+            set(2, 0, 0, 0, 1, 0, float((1.0 + double(delta))), 13.410900115966797f);
+            set(3, 0, 0, 0, 1, 0, float((delta + 0.98)), 13.410900115966797f);
+            set(4, 0, 0, 0, 1, 0, float((double(delta) + 0.99)), 13.410900115966797f);
+            set(5, 0, 0, 0, 1, 0, float((delta + 0.98)), 13.410900115966797f);
+            set(6, 0, 0, 0, 1, 0, float((double(delta) + 0.99)), 13.410900115966797f);
+            set(7, 0, 0, 0, 1, 0, float((delta + 0.98)), 13.410900115966797f);
+            set(8, 0, 0, 0, 1, 0, float((double(delta) + 0.99)), 13.410900115966797f);
+        }
+        else
+        {
+            set(0, 0, 0, 0, 1, 0, 0.9200000166893005f, 13.410900115966797f);
+            set(1, 0, 0, 0, 1, 0, 0.9399999976158142f, 13.410900115966797f);
+            set(2, 0, 0, 0, 1, 0, 0.9399999976158142f, 13.410900115966797f);
+            set(3, 0, 0, 0, 1, 0, 0.9200000166893005f, 13.410900115966797f);
+            set(4, 0, 0, 0, 1, 0, 0.9399999976158142f, 13.410900115966797f);
+            set(5, 0, 0, 0, 1, 0, 0.9200000166893005f, 13.410900115966797f);
+            set(6, 0, 0, 0, 1, 0, 0.9399999976158142f, 13.410900115966797f);
+            set(7, 0, 0, 0, 1, 0, 0.9200000166893005f, 13.410900115966797f);
+            set(8, 0, 0, 0, 1, 0, 0.9399999976158142f, 13.410900115966797f);
+        }
+        break;
+    case 2:
+        if (o.mode470 == 1)
+        {
+            set(0, 0, 0, 0, o.mode470, 0, float((delta + 0.98)), 13.410900115966797f);
+            set(1, 0, 0, 0, 1, 0, float((double(delta) + 0.99)), 13.410900115966797f);
+            set(2, 0, 0, 0, 1, 0, float((1.0 + double(delta))), 13.410900115966797f);
+            set(3, 0, 0, 0, 1, 0, float((delta + 0.98)), 13.410900115966797f);
+            set(4, 0, 0, 0, 1, 0, float((double(delta) + 0.99)), 13.410900115966797f);
+            set(5, 0, 0, 0, 1, 0, float((delta + 0.98)), 13.410900115966797f);
+            set(6, 0, 0, 0, 1, 0, float((double(delta) + 0.99)), 13.410900115966797f);
+            set(7, 0, 0, 0, 1, 0, float((delta + 0.98)), 13.410900115966797f);
+            set(8, 0, 0, 0, 1, 0, float((1.0 + double(delta))), 13.410900115966797f);
+        }
+        else
+        {
+            set(0, 0, 0, 0, 1, 0, 0.9200000166893005f, 13.410900115966797f);
+            set(1, 0, 0, 0, 1, 0, 0.9399999976158142f, 13.410900115966797f);
+            set(2, 0, 0, 0, 1, 0, 0.9399999976158142f, 13.410900115966797f);
+            set(3, 0, 0, 0, 1, 0, 0.9200000166893005f, 13.410900115966797f);
+            set(4, 0, 0, 0, 1, 0, 0.9399999976158142f, 13.410900115966797f);
+            set(5, 0, 0, 0, 1, 0, 0.9200000166893005f, 13.410900115966797f);
+            set(6, 0, 0, 0, 1, 0, 0.9399999976158142f, 13.410900115966797f);
+            set(7, 0, 0, 0, 1, 0, 0.9399999976158142f, 13.410900115966797f);
+            set(8, 0, 0, 0, 1, 0, 1.0f, 13.410900115966797f);
+        }
+        break;
+    case 3:
+        set(0, 8, 40, 0, 1, 0.7799999713897705f, 0.8799999952316284f, 13.410900115966797f);
+        set(1, 6, 120, 0, 1, 0.8199999928474426f, 0.8999999761581421f, 13.410900115966797f);
+        set(2, 9, 80, 0, 1, 0.800000011920929f, 0.8500000238418579f, 13.410900115966797f);
+        set(3, 5, 100, 0, 1, 0.800000011920929f, 0.8500000238418579f, 13.410900115966797f);
+        set(4, 7, 40, 0, 1, 0.800000011920929f, 0.8500000238418579f, 13.410900115966797f);
+        set(5, 6, 120, 0, 1, 0.800000011920929f, 0.8500000238418579f, 13.410900115966797f);
+        set(6, 5, 80, 0, 1, 0.800000011920929f, 0.8500000238418579f, 13.410900115966797f);
+        set(7, 5, 80, 0, 1, 0.800000011920929f, 0.8500000238418579f, 13.410900115966797f);
+        set(8, 12, 20, 0, 1, 0.800000011920929f, 0.8299999833106995f, 13.410900115966797f);
+        break;
+    default: break;
+    }
+    if (o.demo) set(3, 1, 100, 0, 1, 0.899999976f, 1.0f, 13.4109001f);
+    return t;
+}
+
+namespace {
+inline float addL(float a, double k) { return float(static_cast<long double>(a) + static_cast<long double>(k)); }   // x87: the sum is exact before the one rounding
+}
+
+float plannedSpeedAt(const AiRoad& road, int slice)
+{
+    if (road.speeds.empty()) return 64.0f;
+    const size_t i = size_t(uint32_t(slice) >> 1);
+    return i < road.speeds.size() ? float(road.speeds[i]) : 0.0f;
+}
+
+float maxPlannedSpeed(const AiRoad& road)
+{
+    float m = 0;
+    for (int s = 0; s < road.count; ++s)
+        if (plannedSpeedAt(road, s) > m) m = plannedSpeedAt(road, s);
+    return m;
+}
+
+float trackSpeedScale(const AiRoad& road)
+{
+    const AiTrackTuning& t = road.tuning[size_t(std::min(std::max(road.trackId, 0), 8))];
+    const int mode = road.race.gameMode;
+    if (mode == 1 || mode == 2 || road.race.skill != 0) return t.aggressive;
+    return t.normal;
+}
+
+namespace {
+int driverIndex(const AiRoad& road, const AiCar& car)
+{
+    const int i = AiCar{road.record(*reinterpret_cast<uint32_t*>(car.r + 0x220))}.i(0x30);
+    return std::min(std::max(i, 0), 13);
+}
+}
+
+float styleSpeedFactor(const AiRoad& road, const AiCar& car)
+{
+    if (road.race.gameMode == 2 && road.race.playerCount < 1) return 1.0f;
+    float f = 1.0f;
+    const int style = driverStyle(road, car);
+    if (style == 0) f = f * 0.939999998f;
+    else if (style == 1) f = f * 0.970000029f;
+    const OriginalData& od = originalData();
+    const int d = driverIndex(road, car);
+    const int phase = (road.race.tick >> 7) & 3;
+    if (od.driverSteady[d] == 0)
+    {   // this driver's pace goes up and down every 128 ticks
+        if (phase == 1) f = mulK(f, 1.05);
+        if (phase == 3) f = mulK(f, 0.95);
+    }
+    const int pace = od.driverPace[d];
+    if (car.b(0x620) & 0x20) return addL(mulK(float(pace), 0.05), 0.95) * f;   // another car follows this one
+    if (pace == 0) return mulK(f, 0.95);
+    if (pace == 1) return mulK(f, 0.97);
+    return f;
+}
+
+float positionSpeedFactor(const AiRoad& road, const AiCar& car)
+{
+    const AiRace& race = road.race;
+    if (!race.leader) return 1.0f;
+    const int mode = race.gameMode;
+    const bool fastMode = (mode == 1 || mode == 2) && race.mode470 == 1;
+    const int leaderProgress = AiCar{race.leader}.progress();
+    float f;
+    if (race.leaderPhase == 2)
+    {   // all opponents are ahead of the leading human
+        if (race.skill == 1) f = 0.949999988f;
+        else if (mode == 3) f = 0.850000024f;
+        else if (car.i(0x2bc) >= 6 && race.playerCount == 0) f = 0.800000012f;
+        else f = 0.899999976f;
+    }
+    else if (race.leaderPhase == 0)
+    {   // no opponent ahead of him: the ones far behind speed up
+        const int gap = fastMode ? 5 : race.skill == 1 ? 10 : 15;
+        if (gap + car.progress() < leaderProgress) f = (mode == 1 || mode == 2) ? 1.14999998f : 1.10000002f;
+        else f = 1.0f;
+    }
+    else
+    {   // some are ahead: the ones far ahead slow down
+        const int gap = fastMode ? 100 : race.skill == 1 ? 70 : 50;
+        f = gap + leaderProgress <= car.progress() ? 0.850000024f : 1.0f;
+    }
+    if (mode == 2 && road.trackId == 8 && !(1.0 <= double(f))) f = 1.0f;
+    if (race.playerCount > 1 && !(1.0 >= double(f))) f = 1.0f;
+    return f;
+}
+
+float catchUpFactor(const AiRoad& road, const AiCar& car)
+{
+    (void)car;
+    if (!road.race.catchUp) return 1.0f;
+    return 1.0f;   // TODO: the catch up option (with the standings rows and the relocation) is not ported yet
+}
+
+void desiredSpeed(const AiRoad& road, const AiCar& car)
+{
+    const float scale = trackSpeedScale(road);
+    float& want = car.desiredSpeed();
+    if (!(car.aiFlags() & 0x10))
+    {
+        const float v = plannedSpeedAt(road, car.slice());
+        want = v;
+        const float topFactor = car.f(0x700);
+        if (double(v) > 67.0545 && 1.0 < double(topFactor)) want = addL(addL(v, -67.0545) * topFactor, 67.0545);   // fast cars go faster on the fast parts
+    }
+    else
+        want = road.maxPlannedSpeed;
+    const float limit = perf(road, car).f(0x1cc) * scale;
+    if (want > limit) want = limit;
+    const float style = styleSpeedFactor(road, car);
+    const float position = positionSpeedFactor(road, car);
+    float k = catchUpFactor(road, car) * (((style * 1.0f) * position) * scale);
+    k = k * 1.0f;
+    car.f(0x7bc) = 1.0 < double(k) ? 1.0f : k;
+    if (road.race.raceOptionFlags & 0x20) car.f(0x7bc) = 1.0f;
+    want = car.f(0x7bc) * want;
+    if (road.reverse) want = -want;
+    if (car.aiFlags() & 0x10) want = -want;
+}
+
+void updateLeader(AiRace& race, const AiCar& human)
+{
+    int best = 0;
+    if (human.i(0x1f4) == int(race.humans.size()) - 1)
+        for (uint8_t* h : race.humans)
+        {
+            AiCar c{h};
+            if (c.category() & 0x20) c.progress() = 1;
+            if (best <= c.progress()) { best = c.progress(); race.leader = h; }
+        }
+    int phase = 0, ahead = 0;
+    if (!race.opponents.empty())
+    {
+        for (uint8_t* o : race.opponents)
+            if (best < AiCar{o}.progress()) { phase = 1; ++ahead; }
+        if (ahead == int(race.opponents.size())) phase = 2;
+    }
+    race.leaderPhase = phase;
+}
+
+namespace {
+inline int32_t& sI(const AiRoad& road, uint32_t a) { return *reinterpret_cast<int32_t*>(road.race.scratch + a); }
+inline uint16_t& sU16(const AiRoad& road, uint32_t a) { return *reinterpret_cast<uint16_t*>(road.race.scratch + a); }
+inline uint8_t* sCar(const AiRoad& road, uint32_t a) { const uint32_t ref = uint32_t(sI(road, a)); return ref ? road.record(ref) : nullptr; }
+// the work area (offsets): lane votes 0x00 (left, own, right), lane scores 0x60, the nearest cars ahead 0xa8 / their distance 0xb4,
+// behind 0xc0 / 0xcc, "in the car's own lane" flags 0xd8 (ahead) / 0xde (behind), a police car behind 0xec
+constexpr uint32_t kVotes = 0x00, kScores = 0x60, kAhead = 0xa8, kAheadDist = 0xb4, kBehind = 0xc0, kBehindDist = 0xcc;
+constexpr uint32_t kAheadOwn = 0xd8, kBehindOwn = 0xde, kPoliceBehind = 0xec;
+inline int againstSliceOrder(const AiRoad& road, const AiCar& car) { return ((car.aiFlags() & 0x10) == 0 ? 1 : 0) ^ int(road.reverse); }
+}
+
+int sideRule(const AiRoad& road)
+{
+    if (road.trackId >= 11) return 1;
+    return road.trackId >= 0 && road.trackId < 9 ? road.tuning[size_t(road.trackId)].d : 0;
+}
+
+int racingLaneAt(const AiRoad& road, int slice)
+{
+    if (road.speeds.empty()) return 7;
+    const size_t i = size_t((road.count + 1) / 2) + size_t(uint32_t(slice));
+    return i < road.speeds.size() ? road.speeds[i] >> 4 : 0;
+}
+
+void laneSpan(const AiRoad& road, const AiCar& car)
+{
+    const int s = car.slice();
+    car.lane() = laneAt(road, s, car.lateralPosition());
+    car.i(0x63c) = laneAt(road, s, addL(car.lateralPosition() - car.f(0x21c), 0.5));
+    car.i(0x640) = laneAt(road, s, addL(car.lateralPosition() + car.f(0x21c), -0.5));
+}
+
+void laneSideScore(const AiRoad& road, const AiCar& car)
+{
+    const int rule = sideRule(road);
+    const int lane = car.lane();
+    const bool keep = (againstSliceOrder(road, car) != 0 && rule == 1) || (againstSliceOrder(road, car) == 0 && rule == -1);
+    int32_t &left = sI(road, kVotes), &own = sI(road, kVotes + 4), &right = sI(road, kVotes + 8);
+    if (keep)
+    {
+        if (lane - 1 >= 7) ++left; else left -= 3;
+        if (lane >= 7) ++own; else own -= 3;
+        if (lane + 1 >= 7) ++right;
+        return;
+    }
+    if (lane - 1 < 7) ++left;
+    else
+    {
+        if (lane >= 7) own -= 3; else ++own;
+    }
+    if (lane + 1 >= 7) right -= 3; else ++right;
+}
+
+void scanCarsAround(const AiRoad& road, const AiCar& car)
+{
+    int reach = int(std::trunc(mulK(mulK(car.trackSpeed(), 2.0), 0.1667)));
+    if (reach < 10) reach = 10;
+    const int dir = againstSliceOrder(road, car) ? 1 : -1;
+    struct Near { uint8_t* r; int d; };
+    std::vector<Near> near;
+    for (size_t k = 0; k < road.race.cars.size(); ++k)
+    {
+        if (int(k) == car.slot()) continue;
+        const AiCar o{road.race.cars[k]};
+        if (o.b(0x89) == 0 || (o.category() & 0x40)) continue;
+        const int d = sliceDelta(road, o.slice(), car.slice()) * dir;
+        if ((d > 0 ? d : -d) <= reach) near.push_back({o.r, d});
+    }
+    sI(road, kAheadDist + 4) = reach; sI(road, kAheadDist + 8) = reach; sI(road, kAheadDist) = reach;
+    sI(road, kBehindDist) = -reach; sI(road, kBehindDist + 4) = -reach; sI(road, kBehindDist + 8) = -reach;
+    for (const Near& n : near)
+    {
+        const AiCar o{n.r};
+        const int me = car.lane();
+        int lo, hi, own;
+        if (o.i(0x63c) != o.i(0x640)) { lo = o.i(0x63c) - me + 1; own = o.lane() - me + 1; hi = o.i(0x640) - me + 1; }
+        else lo = hi = own = o.lane() - me + 1;
+        for (int k = lo; k <= hi; ++k)
+        {
+            if (k < 0 || k > 2) continue;
+            const uint32_t k4 = 4 * uint32_t(k);
+            if (n.d >= 0)
+            {
+                if (n.d >= sI(road, kAheadDist + k4)) continue;
+                sI(road, kAhead + k4) = int32_t(road.address(n.r));
+                sI(road, kAheadDist + k4) = n.d;
+                sU16(road, kAheadOwn + 2 * uint32_t(k)) = k == own ? 1 : 0;
+            }
+            else
+            {
+                if (n.d <= sI(road, kBehindDist + k4)) continue;
+                sI(road, kBehindDist + k4) = n.d;
+                sI(road, kBehind + k4) = int32_t(road.address(n.r));
+                sU16(road, kBehindOwn + 2 * uint32_t(k)) = k == own ? 1 : 0;
+                if (AiCar{sCar(road, kBehind + k4)}.category() & 0x20) sI(road, kPoliceBehind) = 1;
+            }
+        }
+    }
+}
+
+void prepareBrainScratch(const AiRoad& road, const AiCar& car)
+{
+    std::memset(road.race.scratch, 0, 0xa8);
+    std::memset(road.race.scratch + kAhead, 0, 0x48);
+    laneSpan(road, car);
+    laneSideScore(road, car);
+    scanCarsAround(road, car);
+}
+
+void passTimer(const AiRoad& road, const AiCar& car)
+{
+    if (!(car.b(0x620) & 8) || road.race.tick <= car.i(0x644)) return;
+    car.b(0x620) &= 0xf7;
+    int32_t& side = car.i(0x660);
+    if (side == 1) side = 0;
+    else if (side == 2) side = 1;
+}
+
+void startPass(const AiRoad& road, const AiCar& car)
+{
+    car.b(0x620) |= 8;
+    car.i(0x644) = road.race.tick + 0x40;
+    int32_t& side = car.i(0x660);
+    side = side == 0 ? 1 : side == 1 ? 2 : 0;
+}
+
+bool farAheadOfPlayer(const AiRoad& road, const AiCar& car, int margin)
+{
+    const int n = int(road.race.opponents.size());
+    int limit = n >= 5 ? 400 : 200;
+    if (n < 2) limit = 50;
+    if (road.reverse) limit -= 26;
+    return car.i(0x1fc) * 14 + car.progress() <= limit + margin;
+}
+
+void honk(const AiRoad& road, const AiCar& car, int a, int length, int pitch)
+{
+    if (!road.race.hornTable) return;
+    for (int k = 0; k < 4; ++k)
+    {
+        uint8_t* slot = road.race.hornTable + 0x38 * k;
+        AiCar sl{slot};
+        if (uint32_t(sl.i(0)) != road.address(car.r) || sl.i(0x20) != 0) continue;
+        sl.i(0x24) = length; sl.i(0x2c) = a; sl.i(0x20) = length; sl.i(0x28) = -pitch;
+    }
+}
+
+void blockedAhead(const AiRoad& road, const AiCar& car)
+{
+    const AiRace& race = road.race;
+    if (race.tick > 0x480 && race.tick < 0x4c0 && !race.cars.empty())
+    {   // at the start: a player who holds the handbrake at the line gets the opponents' attention
+        const AiCar p{race.cars[0]};
+        if (p.b(0x50d) != 0 && road.count - 3 < p.slice() && p.slice() < road.count && !race.humans.empty())
+        {
+            car.i(0x6e4) = 50000;
+            car.followed() = road.address(race.humans[0]);
+        }
+    }
+    if (!(car.category() & 8)) return;
+    if (car.i(0x6e4) > 0) --car.i(0x6e4);
+    passTimer(road, car);
+    uint8_t* ahead = sCar(road, kAhead + 4);
+    if (!ahead || sI(road, kAheadDist + 4) > 1) return;
+    if (addL(car.trackSpeed(), 8.9406) >= std::fabs(car.desiredSpeed())) return;
+    if (farAheadOfPlayer(road, car, 0)) return;
+    if (!(car.b(0x620) & 8)) startPass(road, car);
+    if (!(AiCar{ahead}.category() & 4) || (uint8_t(race.tick) & 0xc0) != 0 || !race.randomState) return;
+    const uint32_t x = *race.randomState * race.randomMultiplier;
+    *race.randomLast = x;
+    *race.randomState = x & 0xffff;
+    switch ((((x & 0xffff00) >> 8) * 20 >> 16) & 3)
+    {   // honk at the human in the way
+    case 0: honk(road, car, 3, 0x18, 8); break;
+    case 1: honk(road, car, 3, 0x10, 5); break;
+    case 2: honk(road, car, 2, 0x50, 8); break;
+    default: honk(road, car, 1, 0x64, 8); break;
+    }
+}
+
+void followSpeedAhead(const AiRoad& road, const AiCar& car)
+{
+    uint8_t* ar = sCar(road, kAhead + 4);
+    if (!ar) return;
+    const AiCar a{ar};
+    if (a.category() & 0x20) return;
+    if ((car.f(0x7c0) < 0) != (a.f(0x7c0) < 0)) return;
+    const double diff = double(std::fabs(car.desiredSpeed()) - a.trackSpeed());
+    if (!(diff > 0)) return;
+    const int dist = sI(road, kAheadDist + 4);
+    if (dist <= 1) car.desiredSpeed() = a.f(0x7c0);
+    else if (dist == 2)
+    {
+        const double h = diff * 0.5, w = double(car.desiredSpeed());
+        car.desiredSpeed() = 0 < w ? float(static_cast<long double>(w) - h) : float(static_cast<long double>(w) + h);
+    }
+}
+
+void laneSpeedScore(const AiRoad& road, const AiCar& car)
+{
+    if (originalData().driverPace[driverIndex(road, car)] > 2) return;
+    const int reach = int(std::nearbyint(addL(mulK(mulK(car.trackSpeed(), 0.8), 0.16666666666666666), -0.5)));
+    for (int k = 0; k < 3; ++k)
+    {
+        uint8_t* ar = sCar(road, kAhead + 4 * uint32_t(k));
+        if (!ar) continue;
+        const float other = AiCar{ar}.f(0x7c0);
+        const float closing = car.f(0x7c0) - other, wanted = car.desiredSpeed() - other;
+        const int dist = sI(road, kAheadDist + 4 * uint32_t(k));
+        int32_t& score = sI(road, kScores + 4 * uint32_t(k));
+        if (0 < closing) score += int(std::nearbyint(mulK(closing, -0.5)));
+        if (0 < wanted) score += int(std::nearbyint(mulK(wanted, -0.1)));
+        if (dist >= reach) continue;
+        if (0 < closing) score += int(std::nearbyint(mulK(closing, -1.3)));
+        if (0 < wanted) score += int(std::nearbyint(mulK(wanted, -0.5)));
+    }
+}
+
+namespace {
+constexpr uint32_t kFreeScore = 0x6c, kTrafficScore = 0x78, kLineScore = 0x84, kBlockScore = 0x90, kKeepScore = 0x24;
+inline bool wildDriver(const AiRoad& road, const AiCar& car) { return originalData().driverPace[driverIndex(road, car)] > 2; }
+}
+
+void watchFollowed(const AiRoad& road, const AiCar& car)
+{
+    if (!wildDriver(road, car) || car.i(0x6e4) <= 0 || car.i(0x7d4) != 0 || car.followed() == 0) return;
+    for (uint32_t k = 0; k < 3; ++k)
+    {
+        if (uint32_t(sI(road, kAhead + 4 * k)) != car.followed()) continue;
+        const int d = sI(road, kAheadDist + 4 * k);
+        if (d >= 0 && d < 5) { car.b(0x621) |= 0x80; return; }
+    }
+}
+
+void laneTrafficScore(const AiRoad& road, const AiCar& car)
+{
+    if (farAheadOfPlayer(road, car, 0)) return;
+    for (uint32_t k = 0; k < 3; ++k)
+    {
+        uint8_t* a = sCar(road, kAhead + 4 * k);
+        if (!a) { sI(road, kFreeScore + 4 * k) += 5; continue; }
+        if (sI(road, kAheadDist + 4 * k) >= 3) continue;
+        int p = (AiCar{a}.category() & 0x20) ? -24 : -6;   // a police car counts four times
+        if (sU16(road, kAheadOwn + 2 * k) == 0) p /= 2;    // it only touches the lane
+        sI(road, kTrafficScore + 4 * k) += p;
+    }
+}
+
+void racingLineScore(const AiRoad& road, const AiCar& car)
+{
+    if ((car.aiFlags() & 0x10) || farAheadOfPlayer(road, car, 0)) return;
+    const int s = sliceAhead(road, car, 4);
+    int lane = racingLaneAt(road, s);
+    if (lane == 0) return;
+    int w;
+    if (car.category() & 4)
+    {   // a human's car: the planned lane moved onto the road
+        for (int guard = 0; guard < 64; ++guard)
+        {
+            if (lane >= 7 - road.lanesLeft(s) && lane <= road.lanesRight(s) + 6) break;
+            lane += lane < 7 ? 1 : -1;
+        }
+        w = 2;
+    }
+    else if (driverStyle(road, car) == 0) w = 6;
+    else w = wildDriver(road, car) ? 12 : 10;
+    if (lane < car.lane()) sI(road, kLineScore) += w;
+    else if (lane == car.lane()) sI(road, kLineScore + 4) += w;
+    else sI(road, kLineScore + 8) += w;
+}
+
+void humanBehindScore(const AiRoad& road, const AiCar& car)
+{
+    if (!wildDriver(road, car) || farAheadOfPlayer(road, car, 0)) return;
+    // (the original also tests a global that nothing ever sets: always open)
+    for (uint32_t k = 0; k < 3; ++k)
+    {
+        uint8_t* b = sCar(road, kBehind + 4 * k);
+        if (!b || sU16(road, kBehindOwn + 2 * k) == 0 || !(AiCar{b}.category() & 4)) continue;
+        const int d = -sI(road, kBehindDist + 4 * k);
+        if (d < 10 && d > 0) sI(road, kBlockScore + 4 * k) += 15;
+    }
+}
+
+void keepLaneBonus(const AiRoad& road)
+{
+    for (uint32_t k = 0; k < 3; ++k)
+        if (sI(road, kKeepScore + 4 * k) != 0) sI(road, kKeepScore + 4 * k) += 22;
+}
+
+namespace {
+constexpr uint32_t kBackScore = 0x18, kEdgeScore = 0x24, kClosingScore = 0x30, kHazardScore = 0x3c;
+constexpr uint32_t kOncomingScore = 0x48, kSlowerScore = 0x54, kSideScore = 0x0c, kTargetLane = 0xe4, kSqueeze = 0xe8;
+inline bool onRoad(const AiRoad& road, int slice, int lane) { return lane >= 7 - road.lanesLeft(slice) && lane <= road.lanesRight(slice) + 6; }
+inline bool justOffRoad(const AiRoad& road, int slice, int lane) { return lane == 6 - road.lanesLeft(slice) || lane == road.lanesRight(slice) + 7; }
+inline bool offRoad(const AiRoad& road, int slice, int lane) { return lane < 6 - road.lanesLeft(slice) || lane > road.lanesRight(slice) + 7; }
+inline int32_t sliceI(const AiRoad& road, int slice, int off) { int32_t v; std::memcpy(&v, road.slice(slice) + off, 4); return v; }
+}
+
+int laneBit(int lane)
+{
+    int v = lane + 1;
+    if (v < 0) v = 0;
+    else if (v >= 16) v = 15;
+    return 1 << (15 - v);
+}
+
+bool laneOpen(const AiRoad& road, int slice, int bit) { return ((sliceI(road, slice, 0xa) >> 16) & bit) != 0; }
+
+void backOntoRoad(const AiRoad& road, const AiCar& car, int ahead)
+{
+    const int lane = car.lane();
+    if ((car.category() & 1) && !road.reverse && road.trackId == 6 && car.slice() > 0x126 && car.slice() < 0x169)
+    {   // a stretch of one track where the edge is better avoided
+        sI(road, kBackScore) -= 40;
+        return;
+    }
+    if (onRoad(road, ahead, lane) || !onRoad(road, car.slice(), lane)) return;
+    if (lane < 7) sI(road, kBackScore + 8) += 40;
+    else sI(road, kBackScore) += 40;
+}
+
+void lanesClosingAhead(const AiRoad& road, const AiCar& car, int ahead)
+{
+    const int bits[3] = {laneBit(car.lane() - 1), laneBit(car.lane()), laneBit(car.lane() + 1)};
+    const int here = car.slice();
+    if (ahead == here) return;
+    int path[20] = {};
+    int n = 1;
+    for (; n < 20; ++n)
+    {
+        path[n] = sliceAhead(road, car, n);
+        if (path[n] == ahead) break;
+    }
+    for (uint32_t k = 0; k < 3; ++k)
+    {
+        if (!laneOpen(road, here, bits[k]))
+        {   // the lane is closed right here: squeeze away from it
+            sI(road, kClosingScore + 4 * k) -= 1000;
+            sI(road, kSqueeze) = k == 0 ? 1 : k == 2 ? -1 : 0;
+            return;
+        }
+        for (int i = 1; i < n; ++i)
+            if (!laneOpen(road, path[i], bits[k])) { sI(road, kClosingScore + 4 * k) -= 65; break; }
+    }
+}
+
+void roadEdgeScore(const AiRoad& road, const AiCar& car)
+{
+    const int s = car.slice(), lane = car.lane();
+    const int L = road.lanesLeft(s), R = road.lanesRight(s);
+    const uint8_t* sl = road.slice(s);
+    const int half = int(std::nearbyint(double(car.f(0x114)) * 65536.0));
+    const int leftEdge = sliceI(road, s, 0x1c) - L * int32_t(uint32_t(sl[0x17]) << 15);
+    const int rightEdge = sliceI(road, s, 0x20) - R * int32_t(uint32_t(sl[0x1b]) << 15);
+    if (justOffRoad(road, s, lane - 1))
+    {
+        sI(road, kEdgeScore) -= 30;
+        if (leftEdge < half) sI(road, kEdgeScore) -= 50;
+    }
+    if (justOffRoad(road, s, lane))
+    {
+        sI(road, kEdgeScore + 4) -= 30;
+        if (lane < 7 ? leftEdge < half : rightEdge < half) sI(road, kEdgeScore + 4) -= 50;
+    }
+    if (justOffRoad(road, s, lane + 1))
+    {
+        sI(road, kEdgeScore + 8) -= 30;
+        if (rightEdge < half) sI(road, kEdgeScore + 8) -= 50;
+    }
+    if (offRoad(road, s, lane - 1)) sI(road, kEdgeScore) -= 1000;
+    if (offRoad(road, s, lane)) sI(road, kEdgeScore + 4) -= 1000;
+    if (offRoad(road, s, lane + 1)) sI(road, kEdgeScore + 8) -= 1000;
+}
+
+void hazardScore(const AiRoad& road, const AiCar& car)
+{
+    if (!road.race.hazards) return;
+    for (int i = 0; i < 8; ++i)
+    {
+        const AiCar h{road.race.hazards + 0x50 * i};
+        if (h.i(0) == 0) continue;
+        const int d = sliceDelta(road, h.i(0x34), car.slice()) * (againstSliceOrder(road, car) ? 1 : -1);
+        if (d <= 0 || d > 5) continue;
+        for (uint32_t k = 0; k < 3; ++k)
+        {
+            if (car.lane() + int(k) - 1 != h.i(0x38)) continue;
+            sI(road, kHazardScore + 4 * k) -= 50;
+            if (k == 1) car.desiredSpeed() = mulK(car.desiredSpeed(), 0.9);
+        }
+    }
+}
+
+void closingSpeedScore(const AiRoad& road, const AiCar& car)
+{
+    for (uint32_t k = 0; k < 3; ++k)
+    {
+        uint8_t* orec = sCar(road, kAhead + 4 * k);
+        if (!orec) continue;
+        const AiCar o{orec};
+        const bool own = sU16(road, kAheadOwn + 2 * k) != 0;
+        const int dist = sI(road, kAheadDist + 4 * k);
+        if ((car.f(0x7c0) < 0) != (o.f(0x7c0) < 0))
+        {   // oncoming: the sooner it meets, the worse
+            const float diff = car.f(0x7c0) - o.f(0x7c0);
+            if (!(1.0f < std::fabs(diff))) continue;
+            const float meet = float(dist * 6 * 65536) * (1.0f / 65536.0f) / diff;
+            const int r = int(std::nearbyint(addL(meet * -35.0f * 0.125f, -0.5)));
+            int p = -35 - r;
+            if (!own) p /= 2;
+            if (p < 0) sI(road, kOncomingScore + 4 * k) += p;
+            continue;
+        }
+        const float gap = std::fabs(car.desiredSpeed()) - std::fabs(o.f(0x7c0));
+        if (!(0 < gap) || dist >= 10) continue;
+        int p = gap < 3.0f ? int(std::nearbyint(addL(mulK(mulK(gap, -5.0), 0.33333333333333331), -0.5))) - 3 : -8;
+        p += std::max(dist - 5, 0);
+        if (!own) p /= 2;
+        if (p < 0) sI(road, kSlowerScore + 4 * k) += p;
+    }
+}
+
+void sideNeighbourScore(const AiRoad& road)
+{
+    if (sI(road, kAhead) != 0 && sI(road, kAheadDist) < 2) sI(road, kSideScore) -= 4;
+    if (sI(road, kAhead + 8) != 0 && sI(road, kAheadDist + 8) < 2) sI(road, kSideScore + 8) -= 4;
+}
+
+void lookAhead(const AiRoad& road, const AiCar& car)
+{
+    int n = int(std::nearbyint(addL(mulK(mulK(car.trackSpeed(), 2.5), 0.16666666666666666), -0.5)));
+    if (n <= 9) n = 9;
+    const int ahead = sliceAhead(road, car, n);
+    backOntoRoad(road, car, ahead);
+    lanesClosingAhead(road, car, ahead);
+    roadEdgeScore(road, car);
+    if (car.category() & 4) return;
+    hazardScore(road, car);
+    closingSpeedScore(road, car);
+    sideNeighbourScore(road);
+}
+
+void chooseLane(const AiRoad& road, const AiCar& car)
+{
+    int left = 0, own = 0, right = 0;
+    for (uint32_t k = 0; k < 14; ++k)
+    {
+        left += sI(road, kVotes + 12 * k);
+        own += sI(road, kVotes + 12 * k + 4);
+        right += sI(road, kVotes + 12 * k + 8);
+    }
+    int lane = car.lane(), best = own;
+    if (left > own) { lane = car.lane() - 1; best = left; }
+    if (best < right) lane = car.lane() + 1;
+    sI(road, kTargetLane) = std::min(std::max(lane, 0), 13);
+}
+
+void targetLateral(const AiRoad& road, const AiCar& car)
+{
+    const int s = car.slice(), t = sI(road, kTargetLane);
+    const uint8_t* sl = road.slice(s);
+    const float half = car.f(0x114);
+    const float wl = float(int32_t(uint32_t(sl[0x17]) << 15)) * (1.0f / 65536.0f), wr = float(int32_t(uint32_t(sl[0x1b]) << 15)) * (1.0f / 65536.0f);
+    float& x = car.f(0x7b4);
+    if (justOffRoad(road, s, t))
+    {   // the lane beside the road: as far out as the car fits
+        if (t < 7) { x = wl * float(t - 6); x = x - half; }
+        else { x = wr * float(t - 7); x = half + x; }
+    }
+    else if (t < 7) { x = wl * float(t - 6); x = x - wl * 0.5f; }
+    else { x = wr * float(t - 7); x = wr * 0.5f + x; }
+    const float hi = float(sliceI(road, s, 0x20)) * (1.0f / 65536.0f) - half;
+    if (x > hi) x = hi;
+    const float lo = half - float(sliceI(road, s, 0x1c)) * (1.0f / 65536.0f);
+    if (x < lo) x = lo;
+    if (sI(road, kSqueeze) != 0)
+    {
+        const int q = (car.aiFlags() & 0x10) ? -sI(road, kSqueeze) : sI(road, kSqueeze);
+        x = float(q) * half + x;
+    }
+}
+
+bool skipTickForRate(int tick, int rate, int id)
+{
+    const int every = 32 / rate;
+    return (tick / 2 + id) % every != 0;
+}
+
+bool brainRate(const AiRoad& road, const AiCar& car)
+{
+    int32_t& st = car.i(0x62c);
+    if (st == 2)
+    {
+        if (car.b(0x620) & 1) return false;
+        st = 1;
+        return true;
+    }
+    if (st != 1) st = 1;
+    if (car.b(0x620) & 1) { st = 2; return false; }
+    return !skipTickForRate(road.race.tick, 8, car.i(0));
+}
+
+bool brainGate(const AiRoad& road, const AiCar& car)
+{
+    if (!brainRate(road, car)) return false;
+    const int st = car.i(0x630);
+    if (car.category() & 0x30) return road.unportedGate ? road.unportedGate(car.r) : false;   // traffic and police
+    if (st == 2) return true;
+    if (st == 1) return false;    // hidden: only traffic and police come back
+    if (car.b(0x620) & 2) return road.unportedGate ? road.unportedGate(car.r) : false;      // hides the car
+    car.i(0x630) = 2;
+    return false;
+}
+
+void stuckWatchdog(const AiRoad& road, const AiCar& car)
+{
+    const int tick = road.race.tick;
+    if (car.i(0x708) < car.progress() || AiCar{road.record(uint32_t(car.i(0x628)))}.i(0x2c) != 0 || tick <= 0x480 || road.race.catchUp)
+    {
+        car.i(0x708) = car.progress();
+        car.i(0x704) = tick;
+        return;
+    }
+    if (car.i(0x704) + 0x180 >= tick) return;
+    car.i(0x704) = tick;
+    if (road.resetCar) road.resetCar(car.r);
+}
+
+bool slowAfterHit(const AiRoad& road, const AiCar& car)
+{
+    if (car.i(0x16c) == 0) return false;
+    if (road.race.skill == 1 && car.i(0x168) < 0x41700000) return false;   // aggressive drivers mind only hits of 15 and more
+    int slow = 0;
+    if (double(car.f(0x168)) > 5.0) slow = int(car.f(0x168));
+    if (driverStyle(road, car) == 0) slow |= ((road.race.tick >> 5) & 7) == 0 ? 1 : 0;
+    if (slow == 0) return false;
+    car.desiredSpeed() = mulK(car.desiredSpeed(), 0.9);
+    return true;
+}
+
+void markFollowed(const AiRoad& road, const AiCar& car)
+{
+    car.b(0x620) &= 0xdf;
+    for (uint8_t* c : road.race.chasers)
+        if (AiCar{c}.followed() == road.address(car.r)) { car.b(0x620) |= 0x20; return; }
+}
+
+bool driverWaits(const AiRoad& road, const AiCar& car)
+{
+    return AiCar{road.record(uint32_t(car.i(0x628)))}.i(0x1c) == 2;
+}
+
+bool sliceInRange(const AiRoad& road, int slice, int from, int length)
+{
+    int to = from + length;
+    if (length >= 0) { if (to >= road.count) to -= road.count; }
+    else if (to < 0) to += road.count;
+    const uint32_t s = uint32_t(slice), a = uint32_t(from), b = uint32_t(to);
+    if (b >= a) return s >= a && s <= b;
+    return s >= a || s <= b;
+}
+
+bool policeNear(const AiRoad& road, const AiCar& car)
+{
+    bool near = false;
+    for (uint8_t* p : road.race.police)
+    {
+        if (!p) continue;
+        const AiCar cop{p};
+        int reach = road.race.reducedLowSpeedAccel ? 12 : 25;
+        if (road.race.raceOptionB && cop.i(0x660) == 0) reach /= 2;
+        if (cop.b(0x710) & 0x10) reach = 25;
+        near = sliceInRange(road, car.slice(), sliceAhead(road, cop, -reach), 65);
+    }
+    return near;
+}
+
+void resetDrivetrainState(const AiCar& car)
+{
+    car.b(0x506) = 2; car.b(0x50b) = 2; car.b(0x507) = 0;
+    for (int o : {0x2e8, 0x2ec, 0x2f0, 0x2f4, 0x2f8, 0x2fc, 0x4ec, 0x4f0, 0x4f4, 0x4f8, 0x4fc, 0x500, 0x594, 0x5b0, 0x5c0, 0x5c4, 0x2e4}) car.i(o) = 0;
+}
+
+void restartStopped(const AiRoad& road, const AiCar& car)
+{
+    (void)road;
+    if (car.w(0x164) != 0 || !(double(car.f(0x10c)) > 0.9)) return;
+    car.i(0x64c) = 0;
+    resetDrivetrainState(car);
+    for (int k = 0; k < 3; ++k) { car.f(0xe4 + 4 * k) = car.f(0xe4 + 4 * k) * 0.5f; }
+    for (int k = 0; k < 3; ++k) { car.f(0xa4 + 4 * k) = car.f(0xa4 + 4 * k) * 0.5f; }
+    car.b(0x509) = 0xff;
+}
+
+void finishedSpeed(const AiRoad& road, const AiCar& car)
+{
+    const int s = car.slice();
+    const bool pastLine = road.reverse ? s < road.count - 20 : s > 20;
+    const uint8_t* sl = road.slice(s);
+    const int L = road.lanesLeft(s), R = road.lanesRight(s);
+    const int leftLimit = -(L * int32_t(uint32_t(sl[0x17]) << 15)), rightLimit = R * int32_t(uint32_t(sl[0x1b]) << 15);
+    const float x = car.lateralPosition(), half = car.f(0x114);
+    const int a = int(std::nearbyint(double(x - half) * 65536.0)), b = int(std::nearbyint(double(x + half) * 65536.0));
+    const bool off = a < leftLimit || a > rightLimit || b < leftLimit || b > rightLimit;
+    car.desiredSpeed() = off || pastLine ? 0.0f : 11.0f;
+    if (road.reverse) car.b(0x7b3) ^= 0x80;
+}
+
+void pullOverSpeed(const AiRoad& road, const AiCar& car)
+{
+    car.desiredSpeed() = justOffRoad(road, car.slice(), car.lane()) ? 0.0f : 11.0f;
+    if (road.reverse) car.b(0x7b3) ^= 0x80;
+    if (car.i(0x5f4) != 0) car.b(0x7b3) ^= 0x80;
+}
+
+void pullOverScore(const AiRoad& road, const AiCar& car)
+{
+    if (justOffRoad(road, car.slice(), car.lane())) sI(road, kVotes + 0x28) += 150;
+    else if (car.lane() < 7) sI(road, kVotes + 0x24) += 150;
+    else sI(road, kVotes + 0x2c) += 150;
+}
+
+void restartBrain(const AiRoad& road, const AiCar& car)
+{
+    car.i(0x6e0) = 1;
+    AiCar{road.record(uint32_t(car.i(0x628)))}.i(0x1c) = 0;
+    if ((car.b(0x621) & 0x40) && road.resetCar) road.resetCar(car.r);
+}
+
+namespace {
+void steerTarget(const AiRoad& road, const AiCar& car) { chooseLane(road, car); targetLateral(road, car); }
+
+void waitOrFinish(const AiRoad& road, const AiCar& car, bool longerWait)
+{
+    if (driverWaits(road, car))
+    {
+        car.i(0x6e0) = 5;
+        car.i(0x6ec) = road.race.tick + 0x140;
+        if (longerWait && (car.b(0x621) & 0x40)) car.i(0x6ec) += 0x140;
+    }
+    if ((car.category() & 1) && (car.i(0x2c4) == 3 || car.i(0x2c4) == 4)) car.i(0x6e0) = 4;
+}
+}
+
+void brain(const AiRoad& road, const AiCar& car)
+{
+    if (!brainGate(road, car)) return;
+    car.b(0x621) &= 0x7f;
+    const uint32_t state = uint32_t(car.i(0x6e0));
+    const int tick = road.race.tick;
+    AiCar driver{road.record(uint32_t(car.i(0x628)))};
+    switch (state > 7 ? 0u : state)
+    {
+    case 0:
+        car.i(0x6e0) = 1;
+        car.f(0x700) = mulK(addL(perf(road, car).f(0x1cc), -67.0545), 0.045774224105044226);   // how much faster than 67 m/s the car can go
+        [[fallthrough]];
+    case 1:   // racing
+        stuckWatchdog(road, car);
+        if (slowAfterHit(road, car)) return;
+        prepareBrainScratch(road, car);
+        markFollowed(road, car);
+        desiredSpeed(road, car);
+        blockedAhead(road, car);
+        followSpeedAhead(road, car);
+        laneSpeedScore(road, car);
+        watchFollowed(road, car);
+        laneTrafficScore(road, car);
+        racingLineScore(road, car);
+        humanBehindScore(road, car);
+        lookAhead(road, car);
+        keepLaneBonus(road);
+        steerTarget(road, car);
+        waitOrFinish(road, car, true);
+        if (policeNear(road, car)) car.i(0x6e0) = 2;
+        return;
+    case 2:   // police near: no passing games
+        stuckWatchdog(road, car);
+        if (slowAfterHit(road, car)) return;
+        prepareBrainScratch(road, car);
+        markFollowed(road, car);
+        desiredSpeed(road, car);
+        laneTrafficScore(road, car);
+        lookAhead(road, car);
+        keepLaneBonus(road);
+        steerTarget(road, car);
+        waitOrFinish(road, car, false);
+        if (!policeNear(road, car)) car.i(0x6e0) = 1;
+        return;
+    case 3:
+        if (road.unportedBrain) road.unportedBrain(car.r);
+        return;
+    case 4:   // finished
+        finishedSpeed(road, car);
+        prepareBrainScratch(road, car);
+        steerTarget(road, car);
+        break;
+    case 5:   // the driver waits: pull over, then restart when stopped (the votes are not cleared here)
+        laneSpan(road, car);
+        pullOverSpeed(road, car);
+        pullOverScore(road, car);
+        steerTarget(road, car);
+        if (car.w(0x164) != 0 || !(double(car.f(0x10c)) > 0.9)) break;
+        if (!(car.trackSpeed() < 3.0f) && tick <= car.i(0x6ec)) break;
+        if (road.race.restartCounts)
+        {
+            int32_t& n = road.race.restartCounts[5 * car.slot()];
+            n = std::min(n + 1, 5);
+        }
+        if (driver.i(0x2c) != 0) { car.i(0x6e0) = 6; break; }
+        restartBrain(road, car);
+        break;
+    case 6:   // stopped
+        car.desiredSpeed() = 0;
+        restartStopped(road, car);
+        if (!driverWaits(road, car)) car.i(0x6e0) = 1;
+        if (driver.i(0x2c) == 0) restartBrain(road, car);
+        break;
+    default:
+        break;
+    }
+    car.i(0x704) = tick;
+}
+
 } // namespace lib4speed::physics
