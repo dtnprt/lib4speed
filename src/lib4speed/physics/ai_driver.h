@@ -248,6 +248,7 @@ float halfWidthAcrossRoad(const AiCar& car);                            // the b
 float lateralPositionOnSlice(const AiRoad& road, const AiCar& car);      // offset of the origin from the slice centre along the road's right axis
 int laneAt(const AiRoad& road, int slice, float lateral);              // lane 0..13 of a lateral offset (lanes are a quarter of the side width)
 int headingOf(const float frame[9]);                                    // the frame's forward direction in 1/1024 turns (truncated)
-void trackPosition(const AiRoad& road, const AiCar& car);              // all of the above, the track speed and the backwards flag (without laps and ranking)
+void trackPosition(const AiRoad& road, const AiCar& car);
+void updateProgress(const AiRoad& road, const AiCar& car);              // car+8: laps * slices + slice (0 while a backwards crossing is owed)              // all of the above, the track speed and the backwards flag (without laps and ranking)
 
 } // namespace lib4speed::physics

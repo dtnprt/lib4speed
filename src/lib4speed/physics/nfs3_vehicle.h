@@ -48,6 +48,14 @@ public:
     bool replayLoad(const std::string& dumpFile, int n);   // the complete car state of record n of a memory dump, to start a free replay from it
     std::function<void(const physics::CarParams&, const physics::CarWorld&, const physics::CarState&)> m_beforeForce;   // test harness only: called with the inputs of the force step
     ParityRecord parityRecord() const;
+    /* computer driven cars (physics/ai_world.h): the car's physical state in the original's car record layout and back, a replacement of the force step
+     * (the original's AI dynamics run instead of the player's force tick; the body turns at 32 Hz then) and a hook at the start of every tick */
+    void writeAiRecord(uint8_t* rec) const;
+    void readAiResult(const uint8_t* rec);
+    void setForceStep(std::function<void()> f) { m_forceStep = std::move(f); }
+    void setBeforeTick(std::function<void()> f) { m_beforeTick = std::move(f); }
+    void aiTumble() { tumble(m_tickNormal, m_tickNDotUp); }   // the shared force step of a tipped car, with the plane of the running tick
+    void requestReset() { m_userReset = true; }
 
     glm::mat4 matrix() const;                                 // car origin -> world (viewer coordinates, +x left, +y up, +z front), origin 0.65 above the ground
     void setRaceLaps(int laps) { m_raceLaps = laps; }   // 0 = drive without end
@@ -171,6 +179,9 @@ private:
     float m_half[3] = {1.18325889f, 0.668848336f, 2.40644169f};   // car+0x114/0x118/0x11c: half sizes of the body box, from the car model (CarSpec::halfSize)
     float m_wheelBase = 2.65f, m_frontShare = 0.5f;
     RoadSample m_sample;
+    std::function<void()> m_forceStep, m_beforeTick;
+    glm::vec3 m_tickNormal{0, 1, 0};
+    float m_tickNDotUp = 1.f;
 };
 
 } // namespace lib4speed
