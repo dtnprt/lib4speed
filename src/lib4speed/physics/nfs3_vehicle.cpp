@@ -1249,8 +1249,7 @@ void Nfs3Vehicle::writeAiRecord(uint8_t* rec) const
     i(0x16c, m_lastImpulse != 0.f ? 1 : 0);
     i(0x18c, m_underType);
     i(0x204, m_lap);
-    i(0x208, m_lapBack);
-    if (m_finished) i(0x2c4, 3);
+    i(0x208, m_lapBack);   // car+0x2c4 (finished) belongs to the race statistics task (physics::raceStats)
 }
 
 void Nfs3Vehicle::readAiResult(const uint8_t* rec)

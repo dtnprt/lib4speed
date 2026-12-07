@@ -18,7 +18,9 @@ public:
     bool init(const std::string& trackFolder, int trackNumber, bool reverse, std::string& error);
     /* slot 0 is the human player; the others drive by the AI (driver: index into the game's 14 drivers) */
     void addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, int driver);
-    void setRaceStarted(bool started) { m_road.race.started = started; }
+    void setRaceStarted(bool started);
+    void setLaps(int laps) { m_road.race.laps = laps; }
+    int rank(size_t slot) { return slot < m_cars.size() ? car(slot).i(0x2bc) : 0; }   // 1 = leading; 0 = not ranked
     void tick();   // the global part of a game tick: run it once before the cars tick (it is the player's before-tick hook)
     AiCar car(size_t slot) { return AiCar{m_mem.data() + m_cars[slot].rec}; }
     size_t size() const { return m_cars.size(); }
@@ -36,6 +38,7 @@ private:
     std::vector<Car> m_cars;
     AiRoad m_road;
     uint32_t m_random = 0x1234, m_randomLast = 0;
+    uint32_t m_crtSeed = 1;              // the C library's rand() state (srand default)
     int m_tick = 0x400;                  // the game's 64 Hz counter
 };
 
