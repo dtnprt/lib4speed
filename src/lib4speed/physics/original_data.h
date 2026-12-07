@@ -17,6 +17,18 @@ struct OriginalData
     int driverPace[14];       // 0..2 (and more): how close to the planned speed the driver goes
     uint8_t shuffle[256];     // a permutation of 0..255: the race setup's picks (drivers, cars) start at shuffle[(race seed + index) % 256]
     uint8_t engineFade[129];                   // the engine sound's cross fade by the smoothed throttle (0..127 rising, equal-power like)
+    /* the tyre sounds per road condition (car+0x160: dry, wet, snow) and surface type */
+    struct TyreSound
+    {
+        float slideMin;      // +0x00: a slide above this makes the surface's skid sound even where skidding leaves no marks
+        float speedMin;      // +0x04: rolling noise (rear wheels) above this speed (car+0xb8)
+        float speedRange;    // +0x08: ... reaching full strength (5) this much faster
+        int rolling;         // +0x0c: the surface has its own sound
+        int marks;           // +0x10: skidding leaves marks (and makes the skid sound)
+        uint8_t skidSound;   // +0x1c: the sound of a skid (1 tarmac, 7 gravel, 3 wet, 15 ...)
+        uint8_t rollSound;   // +0x20: the sound of rolling over it (4 gravel, 2 wet, 14 ...)
+    };
+    TyreSound tyreSound[3][16];
     std::vector<uint8_t> trafficModels[11];   // per track: the traffic car models (50.. = carmodel/traffic/0000..)
     bool fromGame = false;    // false: neutral values, nfs3.exe was not found or not recognised
 };

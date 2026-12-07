@@ -1,6 +1,7 @@
 #include "nfs3_vehicle.h"
 #include "x87.h"
 #include "car_memory.h"
+#include "original_data.h"
 #include "rigid_contact.h"
 
 #include <algorithm>
@@ -1157,6 +1158,9 @@ void Nfs3Vehicle::parityTick(int steer, int thr, int brk, int btn)
     in.steer = -float(steer) / 127.f;
     m_gearUp = (btn & 0x10) != 0; m_gearDown = (btn & 0x20) != 0; m_userReset = (btn & 2) != 0;
     tick(in);
+    tyreSoundTick();
+    if (std::getenv("L4S_TYRE_TRACE"))
+        std::printf("TYRE %d front %d %.4f rear %d %.4f\n", m_ticks, m_tyreSound[0].sound, double(m_tyreSound[0].strength), m_tyreSound[1].sound, double(m_tyreSound[1].strength));
 }
 
 ParityRecord Nfs3Vehicle::parityRecord() const
@@ -1170,6 +1174,46 @@ ParityRecord Nfs3Vehicle::parityRecord() const
     r.air = int(m_world.airborne); r.contact = m_world.contact;
     r.thr = int(m_state.pedalGear.controls.throttle); r.brk = int(m_state.pedalGear.controls.brake); r.steer = m_state.pedalGear.controls.steer;
     return r;
+}
+
+void Nfs3Vehicle::tyreSoundTick()
+{
+    float strength[4] = {};   // car+0x94c..
+    int sound[4] = {};        // car+0x990..
+    const float tilt = m_havePlane ? physics::dotX(m_planeNormal, m_axes + 3) : 1.f;   // car+0x10c
+    const int row = std::min(std::max(m_weather, 0), 2);
+    for (int w = 0; w < 4; ++w)
+    {
+        if (m_airCounter != 0 || !(tilt >= 0.9f)) continue;   // in the air or tipped: silent
+        // the slide of the axle: the front one x 7.5, each 0..10
+        const double slide = w < 2 ? double(m_state.slideFront) * 7.5 : double(m_state.slideRear);
+        strength[w] = float(std::min(std::max(slide, 0.0), 10.0));
+        const int surface = m_wheelType[w] >= 0 ? m_wheelType[w] : m_underType;
+        if (surface < 0) continue;
+        const physics::OriginalData::TyreSound& marksRow = physics::originalData().tyreSound[row][surface & 0xf];
+        // a skid on a surface that takes marks (only with the wheel on the road)
+        if (strength[w] != 0.f && marksRow.marks && m_wheelType[w] >= 0)
+            sound[w] = physics::originalData().tyreSound[row][std::min(surface, 15)].skidSound;
+        // surfaces with their own sound
+        const physics::OriginalData::TyreSound& t = physics::originalData().tyreSound[row][std::min(surface, 15)];
+        if (!t.rolling) continue;
+        if (strength[w] > t.slideMin) { if (!t.marks) sound[w] = t.skidSound; }
+        else if (t.speedMin != 0.f && t.speedRange != 0.f && m_speedB8 > t.speedMin)
+        {   // rolling over it: the rear wheels sound, all get a strength 0..5
+            if (w >= 2) sound[w] = t.rollSound;
+            strength[w] = float(std::min(std::max(double((m_speedB8 - t.speedMin) / t.speedRange * 5.f), 0.0), 5.0));
+        }
+    }
+    // one event per axle; both wheels: the mean strength (the sound of the left front, the right rear wheel)
+    for (int a = 0; a < 2; ++a)
+    {
+        const int l = 2 * a, r = 2 * a + 1;
+        TyreSound& o = m_tyreSound[a];
+        if (sound[l] && sound[r]) o = {a == 0 ? sound[l] : sound[r], (strength[l] + strength[r]) * 0.5f};
+        else if (sound[l]) o = {sound[l], strength[l]};
+        else if (sound[r]) o = {sound[r], strength[r]};
+        else o = {};
+    }
 }
 
 void Nfs3Vehicle::updateRenderState()
@@ -1187,6 +1231,7 @@ void Nfs3Vehicle::step(float dt, const VehicleInput& input)
     while (m_accumulator >= kDt)
     {
         tick(input);
+        tyreSoundTick();
         m_accumulator -= kDt;
     }
     updateRenderState();

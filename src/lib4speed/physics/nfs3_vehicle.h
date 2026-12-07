@@ -86,6 +86,10 @@ public:
     AirModel airModel() const { return m_airModel; }
     /* strongest impact speed since the last call (for sound/camera effects), resets */
     float takeImpact() { const float i = m_impact; m_impact = 0.f; return i; }
+    /* the tyre sound of an axle (0 front: channel 8, 1 rear: channel 10) after : the sound of the surface
+       (car+0x990.., 0 = silent) and the strength 0..10 */
+    struct TyreSound { int sound = 0; float strength = 0.f; };
+    TyreSound tyreSound(int axle) const { return m_tyreSound[axle & 1]; }
     float slideFront() const { return m_state.slideFront; }
     float slideRear() const { return m_state.slideRear; }
     bool airborne() const { return m_world.airborne != 0; }
@@ -123,6 +127,7 @@ private:
     void resetCheck(glm::vec3& originG, float nDotUp);   // damps a car lying on its side or roof and puts it back on the road when its timer runs out
     void roadLimit(glm::vec3& originG) const;   // no box corner leaves the virtual road of the current slice
     void updateRenderState();
+    void tyreSoundTick();   // (its sound part:) and
     bool groundAt(const glm::vec3& at, float& avgY, glm::vec3& normal, const glm::vec3& fwd, const glm::vec3& lft) const;
     /* the ground plane under the car origin (viewer coordinates in, game coordinates out, like the original's car+0x130/0x148) and the box gap; false when there is no ground */
     bool roadPlaneEnabled() const;
@@ -175,6 +180,7 @@ private:
     float m_lastImpulse = 0.f;             // car+0x168 of this tick
     uint8_t m_underFlags = 0xc0;   // car+0x188: the flag byte of the road polygon under the car; 0x40: test the fixed objects, 0x80: test the walls
     int m_underType = -1;   // type of the polygon under the car origin (car+0x18c)
+    TyreSound m_tyreSound[2];
     int m_wheelType[4] = {-1, -1, -1, -1};   // surface type under each wheel from the queries (-1: none yet, the car's own type counts)
     uint16_t m_airCounter = 0;             // car+0x164: 0 = on the ground, counts the ticks in the air
     float m_axes[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};   // car+0xc0: the integrated body orientation (state)
