@@ -575,6 +575,36 @@ void backingTimeout(const AiRoad& road, const AiCar& car)
     car.lateralOffset() = 0;
 }
 
+/* a finished racer rolls out: upright on the ground its forward speed decays (by 0.95 below 22.35 m/s, else 0.98; below 5 m/s
+ * halved), the sideways speed by 0.85 and the yaw rate by half; the slide values show the decay; then back to the world */
+void finishedRollOut(const AiCar& car)
+{
+    if (car.w(0x164) != 0 || car.i(0x10c) < 0x3f666666) return;
+    car.f(0x5c0) = 0; car.f(0x5c4) = 0;
+    car.i(0x594) = 0; car.i(0x5b0) = 0; car.i(0x51c) = 0;
+    car.b(0x508) = 0; car.b(0x50c) = 0; car.b(0x50d) = 0;
+    car.b(0x509) = 0xff;
+    float* lv = car.localVelocity();
+    float* la = car.localAngular();
+    lv[2] = mulK(lv[2], double(car.f(0xb8)) >= 22.3515 ? 0.98 : 0.95);
+    lv[0] = mulK(lv[0], 0.85);
+    la[1] = mulK(la[1], 0.5);
+    const double fwd = lv[2];
+    if (fwd < 5.0 && fwd > -10.0) lv[2] = float(fwd * 0.5);
+    else car.f(0x5c4) = mulK(std::fabs(lv[2]), 0.1);
+    if (double(std::fabs(la[1])) > 0.2) car.f(0x5c4) = car.f(0x5c4) + std::fabs(la[1]);
+    if (std::fabs(lv[0]) > std::fabs(lv[2]))
+    {
+        car.f(0x5c0) = std::fabs(lv[0]);
+        car.f(0x5c4) = std::fabs(lv[0]);
+        lv[0] = mulK(lv[0], 0.2);
+    }
+    const float* ax = car.axes();
+    const float axT[9] = {ax[0], ax[3], ax[6], ax[1], ax[4], ax[7], ax[2], ax[5], ax[8]};
+    for (int k = 0; k < 3; ++k) car.velocity()[k] = dotX(lv, axT + 3 * k);
+    for (int k = 0; k < 3; ++k) car.angularVelocity()[k] = dotX(la, axT + 3 * k);
+}
+
 void dispatchMotionMode(const AiRoad& road, const AiCar& car, AiStep& step)
 {
     if (car.i(0x164) & 0xffff) return;
@@ -582,7 +612,7 @@ void dispatchMotionMode(const AiRoad& road, const AiCar& car, AiStep& step)
     const int state = car.i(0x2c4);
     if ((car.category() & 1) && (state == 3 || state == 4))
     {
-        if (road.unported) road.unported(car.r);
+        finishedRollOut(car);
         engineRpmAndGear(road, car, step);
         return;
     }
