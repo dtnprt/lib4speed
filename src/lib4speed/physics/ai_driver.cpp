@@ -1845,4 +1845,26 @@ void rankCars(const AiRoad& road)
     for (size_t k = 0; k < n; ++k) AiCar{list[k]}.i(0x2bc) = int(k + 1);
 }
 
+std::vector<int> pickDrivers(int32_t raceSeed, int firstIndex, int count)
+{
+    constexpr int kDrivers = 7;
+    uint8_t used[kDrivers] = {};   // cleared once per race setup
+    std::vector<int> out;
+    for (int k = 0; k < count; ++k)
+    {
+        const int at = int((int64_t(raceSeed) + firstIndex + k) % 256);   // a signed remainder, as the original's idiv
+        int h = originalData().shuffle[at & 255] % kDrivers;
+        const int start = h;
+        int level = 0;
+        while (used[h] > level)
+        {
+            h = (h + 1) % kDrivers;
+            if (h == start) ++level;
+        }
+        ++used[h];
+        out.push_back(h);
+    }
+    return out;
+}
+
 } // namespace lib4speed::physics

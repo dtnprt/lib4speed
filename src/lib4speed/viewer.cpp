@@ -28,6 +28,7 @@
 #include <algorithm>
 
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -546,8 +547,15 @@ int main(int argc, char* argv[])
                 earlier.push_back(ov.get());
                 if (useAi)
                 {
-                    static const int drivers[] = {5, 1, 4, 6, 0, 3, 2};   // the game picks the drivers at random; one of its picks
-                    aiWorld.addCar(ov.get(), os, true, drivers[(i - 1) % 7]);
+                    static const std::vector<int> drivers = [] {   // the game's pick from its race seed (the system time); L4S_RACE_SEED fixes it (1233 gives 5 1 4 6 0 3 2)
+                        const char* fixed = std::getenv("L4S_RACE_SEED");
+                        const int32_t seed = fixed ? int32_t(std::atoi(fixed))
+                                                   : int32_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() & 0x7fffffff);
+                        std::vector<int> d = physics::pickDrivers(seed, 1, 7);
+                        if (std::getenv("L4S_AI_TRACE")) { std::printf("race seed %d drivers", seed); for (int v : d) std::printf(" %d", v); std::printf("\n"); }
+                        return d;
+                    }();
+                    aiWorld.addCar(ov.get(), os, true, drivers[size_t(i - 1) % drivers.size()]);
                 }
                 opps.push_back(std::move(ov));
                 oppWheelSpin.push_back(0.f);

@@ -14,6 +14,7 @@ struct OriginalData
     int driverStyle[14];      // behaviour class (0..2) of each computer driver
     int driverSteady[14];     // 0: the driver's pace varies over time
     int driverPace[14];       // 0..2 (and more): how close to the planned speed the driver goes
+    uint8_t shuffle[256];     // a permutation of 0..255: the race setup's picks (drivers, cars) start at shuffle[(race seed + index) % 256]
     bool fromGame = false;    // false: neutral values, nfs3.exe was not found or not recognised
 };
 

@@ -21,6 +21,7 @@ OriginalData neutral()
     for (int& st : d.driverStyle) st = 1;
     for (int& v : d.driverSteady) v = 1;
     for (int& v : d.driverPace) v = 2;
+    for (int i = 0; i < 256; ++i) d.shuffle[i] = uint8_t(i);
     return d;
 }
 
@@ -32,6 +33,7 @@ constexpr uint32_t kGripTable = 0x55ed30;
 constexpr uint32_t kSlipTable = 0x4a78b6;
 constexpr uint32_t kAiGripTable = 0x5523d8;
 constexpr uint32_t kDriverTable = 0x552274;   // 24 byte records, the style is the first int
+constexpr uint32_t kShuffleTable = 0x552938;  // 256 bytes, a permutation
 
 struct PeImage
 {
@@ -88,7 +90,8 @@ bool loadOriginalData(const std::filesystem::path& gameFolder)
     if (exe.empty() || !img.open(exe)) return false;
     const size_t grip = img.at(kGripTable, 16 * 4), slip = img.at(kSlipTable, 8 * 4);
     const size_t aiGrip = img.at(kAiGripTable, sizeof(OriginalData::aiSurfaceGrip)), drivers = img.at(kDriverTable, 14 * 24);
-    if (!grip || !slip || !aiGrip || !drivers) return false;
+    const size_t shuffle = img.at(kShuffleTable, 256);
+    if (!grip || !slip || !aiGrip || !drivers || !shuffle) return false;
     OriginalData d;
     std::memcpy(d.surfaceGrip, &img.bytes[grip], sizeof(d.surfaceGrip));
     std::memcpy(d.clutchSlipRate, &img.bytes[slip], sizeof(d.clutchSlipRate));
@@ -98,6 +101,11 @@ bool loadOriginalData(const std::filesystem::path& gameFolder)
         std::memcpy(&d.driverStyle[i], &img.bytes[drivers + 24 * size_t(i)], 4);
         std::memcpy(&d.driverSteady[i], &img.bytes[drivers + 24 * size_t(i) + 4], 4);
         std::memcpy(&d.driverPace[i], &img.bytes[drivers + 24 * size_t(i) + 8], 4);
+    }
+    std::memcpy(d.shuffle, &img.bytes[shuffle], 256);
+    {
+        bool seen[256] = {};
+        for (uint8_t v : d.shuffle) { if (seen[v]) return false; seen[v] = true; }
     }
     for (const auto& row : d.aiSurfaceGrip) for (float g : row) if (!(g >= 0.1f && g <= 1.5f)) return false;
     for (int st : d.driverStyle) if (st < 0 || st > 3) return false;

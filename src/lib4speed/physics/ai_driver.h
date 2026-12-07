@@ -255,6 +255,9 @@ void brain(const AiRoad& road, const AiCar& car);
 void raceStats(const AiRoad& road, const AiCar& car);
 void rankCars(const AiRoad& road);   // car+0x2bc = 1.. by the race order (0 for cars not ranked)
 int crtRand(const AiRace& race);
+/* the race setup's choice of the opponents' drivers: for the racer at `index` (the humans come first) a start from the shuffle
+ * table and the race seed (the system time in the game), then the next driver not used more often than the others (7 drivers) */
+std::vector<int> pickDrivers(int32_t raceSeed, int firstIndex, int count);
 void initSlotTable(const AiRoad& road, const AiCar& car);              // the revenge values by the driver's pace (computer cars)
 void objectHitReaction(const AiRoad& road, const AiCar& car);           // slow and hit: back up
 void wallHitReaction(const AiRoad& road, const AiCar& car, const float* wallNormal);   // the same when the wall is ahead
