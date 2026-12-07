@@ -23,7 +23,8 @@ OriginalData neutral()
     for (int& v : d.driverSteady) v = 1;
     for (int& v : d.driverPace) v = 2;
     for (int i = 0; i < 256; ++i) d.shuffle[i] = uint8_t(i);
-    for (auto& row : d.tyreSound) for (auto& t : row) t = {0.f, 0.f, 0.f, 0, 1, 1, 0};   // every surface squeals like tarmac
+    for (auto& row : d.tyreSound) for (auto& t : row) t = {0.f, 0.f, 0.f, 0, 1, 1, 0};
+    std::memset(d.particleTypes, 0, sizeof(d.particleTypes));   // every surface squeals like tarmac
     for (int i = 0; i <= 128; ++i) d.engineFade[i] = uint8_t(std::lrint(127.0 * std::sin(1.5707963267948966 * i / 128.0)));   // an equal-power fade without the game
     return d;
 }
@@ -39,6 +40,7 @@ constexpr uint32_t kDriverTable = 0x552274;   // 24 byte records, the style is t
 constexpr uint32_t kShuffleTable = 0x552938;  // 256 bytes, a permutation
 constexpr uint32_t kEngineFade = 0x552a38;      // 129 bytes 0..127
 constexpr uint32_t kTyreSound = 0x553080;       // 3 x 16 x 0x24 bytes
+constexpr uint32_t kParticleTypes = 0x560b64;   // 14 x 0x80 bytes
 constexpr uint32_t kTrafficSwitch = 0x473590;   // jump table of the traffic model choice, one case per track; each case reads its list's count byte
 
 struct PeImage
@@ -110,6 +112,7 @@ bool loadOriginalData(const std::filesystem::path& gameFolder)
     }
     std::memcpy(d.shuffle, &img.bytes[shuffle], 256);
     if (const size_t fade = img.at(kEngineFade, 129)) std::memcpy(d.engineFade, &img.bytes[fade], 129);
+    if (const size_t pt = img.at(kParticleTypes, sizeof(d.particleTypes))) std::memcpy(d.particleTypes, &img.bytes[pt], sizeof(d.particleTypes));
     if (const size_t ts = img.at(kTyreSound, 3 * 16 * 0x24))
         for (int w = 0; w < 3; ++w)
             for (int t = 0; t < 16; ++t)

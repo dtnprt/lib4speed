@@ -199,6 +199,17 @@ void main()
     }
     bool isCar = (vFlags & 0x4000u) != 0u;
     vec4 t = isCar ? texture(uCarTex, vec3(vUV, float(vLayer))) : (uTextured > 0.5 ? texture(uTex, vec3(vUV, float(vLayer))) : vec4(0.7, 0.7, 0.7, 1.0));
+    if ((vFlags & 0x0200u) != 0u)
+    {   // a particle: sprite x colour; alpha blended (pass 2) or added (pass 1, the original's flag 1: sparks, fire)
+        bool add = (vFlags & 0x8000u) != 0u;
+        int ppass = int(uPass + 0.5);
+        if (ppass != (add ? 1 : 2)) discard;
+        vec4 pc = texture(uTex, vec3(vUV, float(vLayer))) * vShade;
+        float pf = clamp(fogAt(vDepth) * uFog.z, 0.0, 1.0);
+        if (pc.a < 0.004) discard;
+        oColour = add ? vec4(pc.rgb * pc.a * (1.0 - pf), 1.0) : vec4(mix(pc.rgb, uFogColour.rgb, pf), pc.a);
+        return;
+    }
     if (!isCar && t.a < 0.5)
         discard;
     if ((vFlags & 0x40u) != 0u && (gl_FrontFacing ? uSignSide : -uSignSide) < 0.0)

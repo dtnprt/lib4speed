@@ -1191,15 +1191,24 @@ void Nfs3Vehicle::tyreSoundTick()
         const int surface = m_wheelType[w] >= 0 ? m_wheelType[w] : m_underType;
         if (surface < 0) continue;
         const physics::OriginalData::TyreSound& marksRow = physics::originalData().tyreSound[row][surface & 0xf];
-        // a skid on a surface that takes marks (only with the wheel on the road)
-        if (strength[w] != 0.f && marksRow.marks && m_wheelType[w] >= 0)
-            sound[w] = physics::originalData().tyreSound[row][std::min(surface, 15)].skidSound;
+        // a skid on a surface that takes marks (only with the wheel on the road), a rear wheel above 5 smokes (particle type 6)
+        if (strength[w] != 0.f && marksRow.marks)
+        {
+            if (m_wheelType[w] >= 0) sound[w] = physics::originalData().tyreSound[row][std::min(surface, 15)].skidSound;
+            if (w >= 2 && strength[w] > 5.f && m_emits.size() < 256) m_emits.push_back({w, 6, m_ticks, m_speedB8});
+        }
         // surfaces with their own sound
         const physics::OriginalData::TyreSound& t = physics::originalData().tyreSound[row][std::min(surface, 15)];
         if (!t.rolling) continue;
-        if (strength[w] > t.slideMin) { if (!t.marks) sound[w] = t.skidSound; }
+        // (the same field is the surface's particle type: dust, gravel, spray)
+        if (strength[w] > t.slideMin)
+        {
+            if (m_emits.size() < 256) m_emits.push_back({w, t.rolling, m_ticks, m_speedB8});
+            if (!t.marks) sound[w] = t.skidSound;
+        }
         else if (t.speedMin != 0.f && t.speedRange != 0.f && m_speedB8 > t.speedMin)
         {   // rolling over it: the rear wheels sound, all get a strength 0..5
+            if (m_emits.size() < 256) m_emits.push_back({w, t.rolling, m_ticks, m_speedB8});
             if (w >= 2) sound[w] = t.rollSound;
             strength[w] = float(std::min(std::max(double((m_speedB8 - t.speedMin) / t.speedRange * 5.f), 0.0), 5.0));
         }
