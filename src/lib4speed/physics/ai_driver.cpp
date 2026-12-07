@@ -703,6 +703,12 @@ void trackPosition(const AiRoad& road, const AiCar& car)
     car.i(0x5f4) = int(road.reverse) ^ int(backwards);
 }
 
+void updateProgress(const AiRoad& road, const AiCar& car)
+{
+    if (car.i(0x208) > 0) { car.progress() = 0; return; }
+    car.progress() = car.i(0x204) * road.count + (road.reverse ? road.count - car.slice() : car.slice());
+}
+
 std::array<AiTrackTuning, 9> buildAiTrackTuning(const AiTuningOptions& o)
 {
     // converted from the original's initialiser with tools/lab/convert_ai_tuning.py (game mode, per track)

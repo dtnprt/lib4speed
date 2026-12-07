@@ -14,6 +14,7 @@
 #include "parity.h"
 #include "knock.h"
 #include "physics/nfs3_vehicle.h"
+#include "physics/ai_world.h"
 #include "physics/original_data.h"
 #include "vehicle.h"
 
@@ -459,6 +460,8 @@ int main(int argc, char* argv[])
     Ground ground;
     TrackQuads trackQuads;
     std::vector<std::unique_ptr<Nfs3Vehicle>> opps;   // the opponents' physics (scene.cars[1 + i])
+    physics::AiWorld aiWorld;            // the ported AI of the original drives the opponents (L4S_STANDIN=1: the old stand-in autopilot)
+    bool useAi = false;
     std::vector<float> oppWheelSpin;
     std::vector<int> progLast;           // race progress in road points: [0] the player, [1 + i] opponent i (unwrapped index)
     std::vector<double> progTotal;
@@ -518,6 +521,15 @@ int main(int argc, char* argv[])
             trackQuads.setObjects(scene.trackObjects);
             vehicle.setTrackQuads(&trackQuads);
             std::vector<Nfs3Vehicle*> earlier{&vehicle};
+            if (opponents > 0 && !SDL_getenv("L4S_STANDIN"))
+            {
+                std::string aiError;
+                const std::string folder = std::filesystem::path(trackDir).filename().string();
+                const int trackNumber = folder.size() > 3 ? int(std::strtol(folder.c_str() + 3, nullptr, 16)) : 0;
+                useAi = aiWorld.init(trackDir, trackNumber, false, aiError);
+                if (!useAi) std::fprintf(stderr, "AI not available (%s): stand-in opponents\n", aiError.c_str());
+                else aiWorld.addCar(&vehicle, spec, false, 0);
+            }
             for (size_t i = 1; i < scene.cars.size(); ++i)   // the opponents on a grid ahead of the player, two abreast
             {
                 CarSpec os; std::string oe;
@@ -532,6 +544,11 @@ int main(int argc, char* argv[])
                 ov->setWeather(getenv("L4S_WEATHER") ? std::atoi(getenv("L4S_WEATHER")) : weather < 0 ? trackWeatherType(trackDir) : weather);
                 ov->setEarlierCars(earlier);
                 earlier.push_back(ov.get());
+                if (useAi)
+                {
+                    static const int drivers[] = {5, 1, 4, 6, 0, 3, 2};   // the game picks the drivers at random; one of its picks
+                    aiWorld.addCar(ov.get(), os, true, drivers[(i - 1) % 7]);
+                }
                 opps.push_back(std::move(ov));
                 oppWheelSpin.push_back(0.f);
                 const CarInstance& oc = scene.cars[i];
@@ -804,9 +821,15 @@ int main(int argc, char* argv[])
                 const CarInstance& oc = scene.cars[i + 1];
                 static std::vector<float> stuckT;
                 if (stuckT.size() < opps.size()) stuckT.assign(opps.size(), 0.f);
-                VehicleInput oin = raceRunning || SDL_getenv("L4S_OPP_GO") ? autopilotInput(ov, road, 0.85f + 0.02f * float(i % 4)) : VehicleInput{};
-                stuckT[i] = (raceRunning && std::fabs(ov.speed()) < 2.f) ? stuckT[i] + dt : 0.f;
-                if (stuckT[i] > 2.5f) { ov.respawn(); stuckT[i] = 0.f; }
+                VehicleInput oin;
+                if (useAi)
+                    aiWorld.setRaceStarted(raceRunning || SDL_getenv("L4S_OPP_GO"));   // the AI drives (its brain and dynamics run in the cars' ticks)
+                else
+                {
+                    if (raceRunning || SDL_getenv("L4S_OPP_GO")) oin = autopilotInput(ov, road, 0.85f + 0.02f * float(i % 4));
+                    stuckT[i] = (raceRunning && std::fabs(ov.speed()) < 2.f) ? stuckT[i] + dt : 0.f;
+                    if (stuckT[i] > 2.5f) { ov.respawn(); stuckT[i] = 0.f; }
+                }
                 ov.step(dt, oin);
                 const glm::mat4 om = ov.matrix();
                 backend->setModelMatrix(oc.bodyModel, glm::value_ptr(om));

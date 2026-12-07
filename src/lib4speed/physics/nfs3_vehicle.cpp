@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <cstdlib>
 
@@ -731,6 +732,7 @@ void Nfs3Vehicle::wheelQueries(const glm::vec3& originG)
 
 void Nfs3Vehicle::tick(const VehicleInput& in)
 {
+    if (m_beforeTick) m_beforeTick();
     bool resetNow = false;
     using namespace physics;
     m_prevPos = m_pos; m_prevForward = m_forward; m_prevUp = m_up;
@@ -961,7 +963,12 @@ void Nfs3Vehicle::tick(const VehicleInput& in)
     m_world.contact = m_havePlane ? m_planeNormal[1] : 1.f;
     const float vBeforeForce[3] = {m_state.velocity[0], m_state.velocity[1], m_state.velocity[2]};
     const float wBeforeForce[3] = {m_state.angularVelocity[0], m_state.angularVelocity[1], m_state.angularVelocity[2]};
-    if (m_havePlane && !(nDotUp >= 0.9f))
+    if (m_forceStep)
+    {   // a computer driven car: the AI dynamics (they call the tumble step themselves)
+        m_tickNormal = nGame; m_tickNDotUp = nDotUp;
+        m_forceStep();
+    }
+    else if (m_havePlane && !(nDotUp >= 0.9f))
     {
         tumble(nGame, nDotUp);
         m_world.gripTick = m_gripTick;   // car+0x20c is only refreshed by the force step
@@ -1013,8 +1020,13 @@ void Nfs3Vehicle::tick(const VehicleInput& in)
         originG += glm::vec3(m_state.velocity[0], m_state.velocity[1], m_state.velocity[2]) * (1.f / 64.f);
     // orientation: the body axes (car+0xc0) turn by the angular velocity in two 64 Hz steps; angles are in turns
     {
-        rotateAxes(1.f / 64.f);
-        rotateAxes(1.f / 64.f);
+        if (m_forceStep)
+            rotateAxes(1.f / 32.f);   // the AI cars' orientation task runs at 32 Hz
+        else
+        {
+            rotateAxes(1.f / 64.f);
+            rotateAxes(1.f / 64.f);
+        }
         const bool inAir = m_airCounter != 0;
         if (inAir && m_airModel == AirModel::Realistic)
         {   // weathervane: the nose is pulled towards the direction of flight (the faster, the stronger)
@@ -1183,6 +1195,61 @@ std::vector<std::string> Nfs3Vehicle::overlayLines(const VehicleInput& input) co
     add("car: mass %.0f kg  top speed %.1f m/s  redline %d  gears %d  drag %.3g  engine brake %.2f", double(m_params.massA), double(m_params.engine.maxSpeed), m_params.engine.redlineRpm, m_params.engine.gearCount, double(m_params.engine.dragCoefficient),
         double(m_params.engine.engineBrake));
     return l;
+}
+
+void Nfs3Vehicle::writeAiRecord(uint8_t* rec) const
+{
+    auto f = [rec](uint32_t o, float v) { std::memcpy(rec + o, &v, 4); };
+    auto i = [rec](uint32_t o, int32_t v) { std::memcpy(rec + o, &v, 4); };
+    if (m_quadCursor.slice >= 0)   // off every polygon: the record keeps the last slice
+    {
+        i(0x1c, m_quadCursor.slice);
+        i(0x7c, m_quadCursor.index);
+    }
+    rec[0x89] = 1;
+    rec[0x8a] = 0;
+    rec[0x8b] = m_tookOff ? 1 : 0;
+    for (int k = 0; k < 3; ++k)
+    {
+        f(0x98 + 4 * uint32_t(k), m_originG[k]);
+        f(0xa4 + 4 * uint32_t(k), m_state.velocity[k]);
+        f(0xe4 + 4 * uint32_t(k), m_state.angularVelocity[k]);
+        f(0x114 + 4 * uint32_t(k), m_half[k]);
+        f(0x148 + 4 * uint32_t(k), m_planePoint[k]);
+    }
+    f(0xb8, m_speedB8);
+    for (int k = 0; k < 9; ++k)
+    {
+        f(0xc0 + 4 * uint32_t(k), m_axes[k]);
+        f(0x124 + 4 * uint32_t(k), m_planeBasis[k]);
+        f(0x190 + 4 * uint32_t(k), m_state.matrix[k]);
+    }
+    f(0x10c, m_havePlane ? physics::dotX(m_planeNormal, m_axes + 3) : 1.f);
+    f(0x15c, m_groundGap);
+    i(0x160, m_weather);
+    const uint16_t air = m_airCounter;
+    std::memcpy(rec + 0x164, &air, 2);
+    f(0x168, m_lastImpulse);
+    i(0x16c, m_lastImpulse != 0.f ? 1 : 0);
+    i(0x18c, m_underType);
+    i(0x204, m_lap);
+    i(0x208, m_lapBack);
+    if (m_finished) i(0x2c4, 3);
+}
+
+void Nfs3Vehicle::readAiResult(const uint8_t* rec)
+{
+    auto f = [rec](uint32_t o) { float v; std::memcpy(&v, rec + o, 4); return v; };
+    for (int k = 0; k < 3; ++k)
+    {
+        m_state.velocity[k] = f(0xa4 + 4 * uint32_t(k));
+        m_state.angularVelocity[k] = f(0xe4 + 4 * uint32_t(k));
+        m_state.localVelocity[k] = f(0x4ec + 4 * uint32_t(k));
+        m_state.localAngular[k] = f(0x4f8 + 4 * uint32_t(k));
+    }
+    int32_t rpm; std::memcpy(&rpm, rec + 0x590, 4);
+    m_state.engine.rpm = rpm;
+    m_state.slideFront = f(0x5c0); m_state.slideRear = f(0x5c4);
 }
 
 } // namespace lib4speed
