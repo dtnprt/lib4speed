@@ -1,0 +1,176 @@
+/* lib4speed: a car driven by the ported NFS III physics (physics/car_tick) on the track's terrain.
+ * Same interface as the old bicycle model (vehicle.h) so the viewer can use either. The physics runs in the game's own coordinates (the viewer's x axis negated)
+ * at the original's 32 Hz; position and orientation are integrated at 64 Hz like the original's two list B tasks. The ground is the terrain triangles (Ground) with the road as fallback. */
+#pragma once
+#include "../track_quads.h"
+#include "../carspec.h"
+#include "../ground.h"
+#include "../parity.h"
+#include "../road.h"
+#include "../vehicle.h"
+#include "car_collision.h"
+#include "car_data.h"
+#include "car_tick.h"
+#include "ground_contact.h"
+
+#include <functional>
+#include <glm/glm.hpp>
+#include <algorithm>
+#include <string>
+#include <vector>
+
+namespace lib4speed::physics { struct GameMemory; }
+
+namespace lib4speed {
+
+class Nfs3Vehicle {
+public:
+    bool init(const CarSpec& spec, const Road* road, const glm::vec3& groundPosition, const glm::vec3& forward, const Ground* ground);
+    void respawn();
+    void setManualGearbox(bool manual) { m_manual = manual; }   // before init()
+    bool manualGearbox() const { return m_manual; }
+    void setTrackQuads(const TrackQuads* quads) { m_quads = quads; m_quadCursor = {}; }   // the walls: edges of the road polygons
+    void step(float dt, const VehicleInput& input);
+    /* parity (see ../parity.h): starts from the state of the original's trace record, runs exactly one 32 Hz tick with the controller bytes of that tick, samples the state before a tick */
+    void parityInit(const ParityRecord& start);
+    /* another car that tests against this one in the next tick, in the state the original's sees it (cars are processed one after the other; a later car
+     * tests against the earlier ones after their own collision task). Consumed by that tick. */
+    void queueCarContact(const physics::CarBody& other) { m_carContacts.push_back(other); }
+    /* cars processed before this one in the tick (the player first): this car tests against them in its collision task and both take the impulse (with this car as a) */
+    void setEarlierCars(std::vector<Nfs3Vehicle*> cars) { m_earlier = std::move(cars); }
+    physics::CarBody carBody(const glm::vec3& origin) const;
+    void absorbCarBody(const physics::CarBody& b, bool tried, bool strong);
+    void setWeather(int w) { m_weather = w; }   // the road condition: 0 dry, 1 wet (the original's when the race has weather)
+    void parityTick(int steer, int thr, int brk, int btn = 0);
+    /* test harness: for every tick of a memory dump of the original (lockstep.h) load its complete car state, run one tick and compare with the original's next one */
+    void lockstep(const std::string& dumpFile, int from, int to);
+    void lockstepLoad(const physics::GameMemory& m, int n);
+    bool replayLoad(const std::string& dumpFile, int n);   // the complete car state of record n of a memory dump, to start a free replay from it
+    std::function<void(const physics::CarParams&, const physics::CarWorld&, const physics::CarState&)> m_beforeForce;   // test harness only: called with the inputs of the force step
+    ParityRecord parityRecord() const;
+
+    glm::mat4 matrix() const;                                 // car origin -> world (viewer coordinates, +x left, +y up, +z front), origin 0.65 above the ground
+    void setRaceLaps(int laps) { m_raceLaps = laps; }   // 0 = drive without end
+    int completedLaps() const { return m_lap; }
+    bool finished() const { return m_finished; }          // the race distance is done: the car brakes to a stop in neutral
+    /* an object the car has knocked over: when, which of the two falls, the car's direction then (256 per turn) */
+    struct Knock { int id, tick, variant, heading; };
+    const std::vector<Knock>& knocks() const { return m_knocked; }
+    int ticks() const { return m_ticks; }    // 32 Hz ticks since the start; record n of the original's recordings
+    const glm::vec3& position() const { return m_renderPos; }   // ground point under the car origin (viewer coordinates), interpolated between the 32 Hz ticks
+    glm::vec3 forward() const { return m_renderForward; }
+    glm::vec3 up() const { return m_renderUp; }
+    glm::vec3 left() const { return glm::normalize(glm::cross(m_renderUp, m_renderForward)); }
+    glm::vec3 velocity() const;
+    /* attitude in the air: Original keeps the angular velocity from take-off like the original game; Realistic adds an aerodynamic torque that slowly turns the nose into the flight direction */
+    enum class AirModel { Original, Realistic };
+    void setAirModel(AirModel m) { m_airModel = m; }
+    AirModel airModel() const { return m_airModel; }
+    /* strongest impact speed since the last call (for sound/camera effects), resets */
+    float takeImpact() { const float i = m_impact; m_impact = 0.f; return i; }
+    float slideFront() const { return m_state.slideFront; }
+    float slideRear() const { return m_state.slideRear; }
+    bool airborne() const { return m_world.airborne != 0; }
+    float speed() const { return m_state.localVelocity[2]; }
+    float speedKmh() const { return std::fabs(m_state.localVelocity[2]) * 3.6f; }
+    float rpm() const { return float(m_state.engine.rpm); }
+    int gear() const { return int(m_state.pedalGear.selector.state) - 1; }
+    float steerAngle() const;
+    float wheelOmega(bool front) const;
+    float lateralAccel() const { return m_ayVis; }
+    float longitudinalAccel() const { return m_axVis; }
+    const RoadSample& roadSample() const { return m_sample; }
+    int lapIndexHint() const { return m_hint; }
+    std::string debug() const;
+    std::vector<std::string> overlayLines(const VehicleInput& input) const;
+
+private:
+    void tick(const VehicleInput& input);
+    void carContacts(glm::vec3& originG);   // as seen from the earlier car: after its own collision task
+    bool userReset();                       // the reset the driver asks for, then 32 ticks without another one
+    void placeOnRoad(glm::vec3& originG);   // five slices ahead, above the road, aligned with it and at rest
+    void settleDrive(const glm::vec3& vel);
+    void queryGround(physics::CarWorld& world);
+    void collideWalls();
+    bool contactDeepest(glm::vec3& pos, glm::vec3& vel, const glm::vec3& n, const glm::vec3& point, float threshold, float& impulse);
+    void ceilingContact(glm::vec3& originG, glm::vec3& vel);   // under a roof
+    void wheelQueries(const glm::vec3& originG);
+    void objectContact(glm::vec3& originG); // the fixed objects of the track block the car is in (runs before the walls)
+    bool wallContact(glm::vec3& originG);   // against the edges of the road polygons: corners at the predicted pose, the first corner behind a wall gets the impulse
+    void landing(glm::vec3& originG, glm::vec3& vel, const glm::vec3& n, float nDotUp);   // runs instead of the ground handler while the airborne counter is not zero
+    void tumble(const glm::vec3& n, float nDotUp);   // replaces the whole force step while the car is tipped against the ground plane (car+0x10c < 0.9)
+    void resetCheck(glm::vec3& originG, float nDotUp);   // damps a car lying on its side or roof and puts it back on the road when its timer runs out
+    void roadLimit(glm::vec3& originG) const;   // no box corner leaves the virtual road of the current slice
+    void updateRenderState();
+    bool groundAt(const glm::vec3& at, float& avgY, glm::vec3& normal, const glm::vec3& fwd, const glm::vec3& lft) const;
+    /* the ground plane under the car origin (viewer coordinates in, game coordinates out, like the original's car+0x130/0x148) and the box gap; false when there is no ground */
+    bool roadPlaneEnabled() const;
+    bool groundPlane(const glm::vec3& originViewer, physics::GroundPlane& plane) const;
+    void bodyAxes(float axes[9]) const;   // the body axes car+0xc0 (rows right, up, forward; game coordinates)
+    void setAxesFromView();               // m_axes from m_forward / m_up (respawn)
+    void viewFromAxes();                  // m_forward / m_up from m_axes
+    void rotateAxes(float dtTurns);       // m_axes = m_axes * R(angular velocity * dt) (angles in turns), orthonormalised from time to time
+    float boxGapAt(bool& haveGround, physics::GroundPlane& plane) const;
+
+    CarSpec m_spec;
+    physics::CarParams m_params;
+    physics::CarState m_state;
+    physics::CarWorld m_world;
+    const Road* m_road = nullptr;
+    const TrackQuads* m_quads = nullptr;
+    TrackQuads::Cursor m_quadCursor;     // the quad under the car (car+0xc)
+    const Ground* m_ground = nullptr;
+    glm::vec3 m_originG{0};              // car+0x98: the car origin in game coordinates, the position state (storing the ground point instead would round it anew every tick)
+    glm::vec3 m_pos{0};                  // viewer coordinates: the ground point under the origin, derived from m_originG
+    glm::vec3 m_forward{0, 0, 1}, m_up{0, 1, 0};
+    glm::vec3 m_prevPos{0}, m_prevForward{0, 0, 1}, m_prevUp{0, 1, 0};           // the state one tick ago
+    glm::vec3 m_renderPos{0}, m_renderForward{0, 0, 1}, m_renderUp{0, 1, 0};     // what is drawn: interpolated
+    float m_accumulator = 0;
+    int m_hint = 0;
+    int m_ticks = 0;
+    void countLaps();                      // and the finish test
+    int m_raceLaps = 0;
+    int m_lap = 0, m_lapBack = 0;          // car+0x204 completed laps, car+0x208 crossings of the line backwards still to be made up
+    int m_prevSlice = -1;                  // car+4: the track slice at the last lap test
+    bool m_finished = false;               // car+0x2c4 == 3
+    int m_planeQuad = -1;
+    int m_weather = 0;
+    bool m_manual = false;
+    std::vector<Knock> m_knocked;          // objects already knocked over (the original's table)
+    std::vector<physics::CarBody> m_carContacts;
+    std::vector<Nfs3Vehicle*> m_earlier;
+    int m_cooldown = 0;                    // car+0x524: ticks after a user reset; the forces are off meanwhile
+    bool m_gearUp = false, m_gearDown = false, m_userReset = false;   // button presses waiting for the next tick
+    float m_gripTick = 1.f;   // car+0x20c
+    float m_speedB8 = 0.f;                 // car+0xb8: rough horizontal speed
+    int m_resetTimer = 0;                  // car+0x8a0: ticks until a car that is not upright or off the road is put back (0 = not running)
+    float m_planeBasis[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};   // car+0x124
+    float m_planePoint[3] = {0, 0, 0};    // car+0x148
+    float m_planeNormal[3] = {0, 1, 0};   // game coordinates, the plane found by the last queryGround
+    bool m_havePlane = false;
+    physics::GroundPlane m_cursorPlane;    // the plane the original's cursor holds: found at the PREDICTED position of the previous tick (pos + v / 32), used from this tick on
+    bool m_cursorValid = false;
+    bool m_tookOff = false;                // car+0x8b
+    float m_lastImpulse = 0.f;             // car+0x168 of this tick
+    uint8_t m_underFlags = 0xc0;   // car+0x188: the flag byte of the road polygon under the car; 0x40: test the fixed objects, 0x80: test the walls
+    int m_underType = -1;   // type of the polygon under the car origin (car+0x18c)
+    int m_wheelType[4] = {-1, -1, -1, -1};   // surface type under each wheel from the queries (-1: none yet, the car's own type counts)
+    uint16_t m_airCounter = 0;             // car+0x164: 0 = on the ground, counts the ticks in the air
+    float m_axes[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};   // car+0xc0: the integrated body orientation (state)
+    float m_rotAccum = 0.f;                          // car+0x94: accumulated rotation since the last orthonormalisation
+    int m_rotCounter = 64;                           // car+0x8c
+    int m_tickBase = 0x400, m_tickStep = 1;   // the game counter handed to the physics: base + step * ticks
+    glm::vec3 m_pitchRate{0.f};   // pitch/roll rate measured on the ground (turns/s, game coordinates)
+    bool m_wasAirborne = false;
+    float m_impact = 0.f;   // strongest wall hit speed since the last query (m/s)
+    AirModel m_airModel = AirModel::Original;
+    float m_axVis = 0, m_ayVis = 0;
+    glm::vec3 m_lastVelocity{0};
+    float m_groundGap = 0;
+    float m_wheelRadius = 0.34f;
+    float m_half[3] = {1.18325889f, 0.668848336f, 2.40644169f};   // car+0x114/0x118/0x11c: half sizes of the body box, from the car model (CarSpec::halfSize)
+    float m_wheelBase = 2.65f, m_frontShare = 0.5f;
+    RoadSample m_sample;
+};
+
+} // namespace lib4speed
