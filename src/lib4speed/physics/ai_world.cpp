@@ -73,6 +73,23 @@ bool AiWorld::init(const std::string& trackFolder, int trackNumber, bool reverse
     race.randomState = &m_random;
     race.randomLast = &m_randomLast;
     race.crtSeed = &m_crtSeed;
+    race.hiddenCount = &m_hidden;
+    m_road.placeCar = [this](uint8_t* rec, int slice, const int32_t* off, bool backwards) {
+        Car* c = byRecord(rec);
+        if (!c) return;
+        c->vehicle->setActive(rec[0x89] != 0);   // the record is written back from the car: keep what the gate decided
+        c->vehicle->placeAt(slice, glm::vec3(float(off[0]), float(off[1]), float(off[2])) * (1.f / 65536.f), backwards);
+        c->vehicle->writeAiRecord(rec);
+        c->placed = true;
+        if (std::getenv("L4S_PLACE_TRACE"))
+        {
+            const AiCar r{rec};
+            const float* f = r.v(0xd8);
+            const uint8_t* sr = m_road.slice(slice);
+            std::printf("PLACE t %d slot %d slice %d off %.2f %.2f back %d fwd %.2f %.2f %.2f roadfwd %d %d %d pos %.1f %.1f %.1f\n", m_tick, r.slot(), slice, double(off[0]) / 65536.0, double(off[1]) / 65536.0, int(backwards),
+                        double(f[0]), double(f[1]), double(f[2]), int(int8_t(sr[0x14])), int(int8_t(sr[0x15])), int(int8_t(sr[0x16])), double(r.f(0x98)), double(r.f(0x9c)), double(r.f(0xa0)));
+        }
+    };
     race.started = false;
     race.carBySlot = [this](int slot) { return m_mem.data() + m_cars[size_t(slot)].rec; };
     m_road.record = [this](uint32_t ref) { return ref ? m_mem.data() + ref : nullptr; };
@@ -99,9 +116,10 @@ AiWorld::Car* AiWorld::byRecord(const uint8_t* rec)
     return nullptr;
 }
 
-void AiWorld::addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, int driver)
+void AiWorld::addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, int driver, bool traffic)
 {
     if (m_cars.size() >= kMaxCars || m_mem.empty()) return;
+    computer = computer || traffic;
     Car c{vehicle, computer, alloc(kRecord), alloc(kPerf), alloc(kConfig), alloc(kState)};
     const size_t slot = m_cars.size();
     AiCar r{m_mem.data() + c.rec}, p{m_mem.data() + c.perf}, cfg{m_mem.data() + c.config};
@@ -122,7 +140,8 @@ void AiWorld::addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, i
     // the car record as the race setup leaves it
     r.slot() = int(slot);
     r.i(0x1f4) = computer ? -1 : 0;
-    r.category() = computer ? 0x0b : 0x05;
+    r.category() = traffic ? 0x12 : computer ? 0x0b : 0x05;
+    cfg.i(0x18) = traffic ? 4 : computer ? 2 : 1;
     r.i(0x220) = int32_t(c.config);
     r.i(0x528) = int32_t(c.perf);
     r.i(0x628) = int32_t(c.state);
@@ -132,10 +151,17 @@ void AiWorld::addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, i
     m_cars.push_back(c);
     AiRace& race = m_road.race;
     race.cars.push_back(m_mem.data() + c.rec);
-    race.racers.push_back(m_mem.data() + c.rec);
+    if (traffic)
+    {   // traffic starts hidden (car+0x620 bit 2); the gate parks it and lets it come back ahead of a human
+        race.traffic.push_back(m_mem.data() + c.rec);
+        r.b(0x620) = 2;
+        r.i(0x634) = m_tick + 0x500;
+        vehicle->setActive(false);
+    }
+    else race.racers.push_back(m_mem.data() + c.rec);
     race.bySlice.push_back(m_mem.data() + c.rec);
     race.byProgress.push_back(m_mem.data() + c.rec);
-    (computer ? race.opponents : race.humans).push_back(m_mem.data() + c.rec);
+    if (!traffic) (computer ? race.opponents : race.humans).push_back(m_mem.data() + c.rec);
     race.humanCount = int(race.humans.size());
     race.playerCount = race.humanCount;
     vehicle->setComputer(computer);
@@ -173,7 +199,30 @@ void AiWorld::tick()
     rankCars(m_road);
     for (uint8_t* h : race.humans) updateLeader(race, AiCar{h});
     for (Car& c : m_cars)
-        if (c.computer) brain(m_road, AiCar{m_mem.data() + c.rec});
+        if (c.computer)
+        {
+            const AiCar r{m_mem.data() + c.rec};
+            if (r.category() & 0x10) trafficBrain(m_road, r);   // the car's brain callback: for traffic, for racers
+            else brain(m_road, r);
+        }
+    for (Car& c : m_cars)
+    {   // the gate hides and brings back cars (car+0x89); a car put on the road takes its new motion
+        const uint8_t* rec = m_mem.data() + c.rec;
+        c.vehicle->setActive(rec[0x89] != 0);
+        if (c.placed) c.vehicle->readAiMotion(rec);
+        c.placed = false;
+    }
+    if (const char* one = std::getenv("L4S_AI_SLOT"))
+    {
+        const size_t k = size_t(std::atoi(one));
+        if (k < m_cars.size())
+        {
+            const AiCar r{m_mem.data() + m_cars[k].rec};
+            if (r.b(0x89))
+                std::printf("SLOT t %d sl %d v %.2f %.2f %.2f ts %.2f want %.2f lf %.2f tgt %.2f off %.2f fl %02x st %d 620 %02x\n", m_tick, r.slice(), double(r.f(0xa4)), double(r.f(0xa8)), double(r.f(0xac)), double(r.trackSpeed()), double(r.desiredSpeed()),
+                            double(r.f(0x4f4)), double(r.f(0x7b4)), double(r.f(0x7c8)), r.aiFlags(), r.i(0x6e0), r.b(0x620));
+        }
+    }
     static const bool trace = std::getenv("L4S_AI_TRACE") != nullptr;
     if (trace && (m_tick & 127) == 0)
     {
@@ -181,7 +230,7 @@ void AiWorld::tick()
         for (Car& c : m_cars)
         {
             const AiCar r{m_mem.data() + c.rec};
-            std::printf(" | s%d sl %d pr %d v %.1f want %.1f lane %d st %d rk %d lap %d fin %d t %d", r.slot(), r.slice(), r.progress(), double(r.trackSpeed()), double(r.desiredSpeed()), r.lane(), r.i(0x6e0), r.i(0x2bc), r.i(0x204), r.i(0x2c4), r.i(0x238));
+            std::printf(" | s%d sl %d pr %d v %.1f want %.1f lane %d st %d rk %d lap %d fin %d t %d cat %02x on %d", r.slot(), r.slice(), r.progress(), double(r.trackSpeed()), double(r.desiredSpeed()), r.lane(), r.i(0x6e0), r.i(0x2bc), r.i(0x204), r.i(0x2c4), r.i(0x238), r.category(), r.b(0x89));
         }
         std::printf("\n");
         std::fflush(stdout);

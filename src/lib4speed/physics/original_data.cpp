@@ -34,6 +34,7 @@ constexpr uint32_t kSlipTable = 0x4a78b6;
 constexpr uint32_t kAiGripTable = 0x5523d8;
 constexpr uint32_t kDriverTable = 0x552274;   // 24 byte records, the style is the first int
 constexpr uint32_t kShuffleTable = 0x552938;  // 256 bytes, a permutation
+constexpr uint32_t kTrafficSwitch = 0x473590;   // jump table of the traffic model choice, one case per track; each case reads its list's count byte
 
 struct PeImage
 {
@@ -103,6 +104,22 @@ bool loadOriginalData(const std::filesystem::path& gameFolder)
         std::memcpy(&d.driverPace[i], &img.bytes[drivers + 24 * size_t(i) + 8], 4);
     }
     std::memcpy(d.shuffle, &img.bytes[shuffle], 256);
+    if (const size_t sw = img.at(kTrafficSwitch, 11 * 4))
+        for (int t = 0; t < 11; ++t)
+        {   // the case code: xor ebx, ebx / xor eax, eax / mov bl, [list] -> count byte, then the models
+            uint32_t target; std::memcpy(&target, &img.bytes[sw + 4 * size_t(t)], 4);
+            const size_t code = img.at(target, 16);
+            if (!code) continue;
+            for (size_t k = 0; k + 6 <= 16; ++k)
+                if (img.bytes[code + k] == 0x8a && img.bytes[code + k + 1] == 0x1d)
+                {
+                    uint32_t list; std::memcpy(&list, &img.bytes[code + k + 2], 4);
+                    const size_t at = img.at(list, 1);
+                    if (!at || img.bytes[at] > 32 || !img.at(list, 1 + size_t(img.bytes[at]))) break;
+                    d.trafficModels[t].assign(&img.bytes[at + 1], &img.bytes[at + 1] + img.bytes[at]);
+                    break;
+                }
+        }
     {
         bool seen[256] = {};
         for (uint8_t v : d.shuffle) { if (seen[v]) return false; seen[v] = true; }

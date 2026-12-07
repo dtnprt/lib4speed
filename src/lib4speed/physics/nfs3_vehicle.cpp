@@ -370,6 +370,7 @@ void Nfs3Vehicle::carContacts(glm::vec3& originG)
 {
     for (Nfs3Vehicle* e : m_earlier)   // this car is the later one (a): it tests against the cars before it
     {
+        if (!e->m_active) continue;
         physics::CarBody a = carBody(originG), b = e->carBody(e->m_originG);
         if (!physics::carsNear(a, b)) continue;
         const physics::PairResult r = physics::collideCars(a, b);
@@ -637,11 +638,31 @@ void Nfs3Vehicle::resetCheck(glm::vec3& originG, float nDotUp)
 
 void Nfs3Vehicle::placeOnRoad(glm::vec3& originG)
 {
-    m_underFlags = 1;   // a car put back on the road tests neither walls nor objects until its next road query
     const int count = m_quads->sliceCount();
     const int target = (m_quadCursor.slice + 5) % count;
+    placeOnSlice(originG, target, glm::vec3(0.f), false);
+    originG.y += m_quads->roofed(target, originG) ? 0.75f : 1.5f;   // lifts it by 1.5, halved under a roof
+    m_airCounter = 1;
+}
+
+void Nfs3Vehicle::placeAt(int slice, const glm::vec3& offset, bool backwards)
+{
+    if (!m_quads || m_quads->empty()) return;
+    glm::vec3 originG = m_originG;
+    placeOnSlice(originG, slice % m_quads->sliceCount(), offset, backwards);
+    viewFromAxes();
+    m_originG = originG;
+    m_pos = toGame(originG) - m_up * m_half[1];
+}
+
+void Nfs3Vehicle::placeOnSlice(glm::vec3& originG, int target, const glm::vec3& offset, bool backwards)
+{
+    m_underFlags = 1;   // a car put back on the road tests neither walls nor objects until its next road query
     const TrackSlice& sl = m_quads->slice(target);
-    originG = sl.centre;
+    {   // the offset is given in the slice's frame (its three vectors normalised)
+        auto unit = [](const glm::vec3& v) { const float l = glm::length(v); return l > 0.f ? v / l : v; };
+        originG = sl.centre + unit(sl.right) * offset.x + unit(sl.up) * offset.y + unit(sl.forward) * offset.z;
+    }
     {   // the query record is initialised for the slice with no quad index (+0x70 = -1), the search starts at the middle lane
         const TrackQuads::Query at = m_quads->query({target, -1}, originG);
         m_quadCursor = at.found ? at.at : TrackQuads::Cursor{target, 0};
@@ -649,7 +670,9 @@ void Nfs3Vehicle::placeOnRoad(glm::vec3& originG)
     }
     const TrackQuad& q = m_quads->quad(m_quadCursor);
     physics::polygonBasis(&q.normal.x, &q.forward.x, m_axes);           // aligned with the polygon under the car
-    {   // the car is set onto the polygon's plane (the height of the road point minus the box gap there), lifts it by 1.5, halved under a roof
+    if (backwards)   // the right and forward rows turned round
+        for (int i : {0, 1, 2, 6, 7, 8}) m_axes[i] = -m_axes[i];
+    {   // the car is set onto the polygon's plane (the height of the road point minus the box gap there)
         m_originG = originG;
         m_cursorValid = false;
         bool have = false;
@@ -664,7 +687,6 @@ void Nfs3Vehicle::placeOnRoad(glm::vec3& originG)
         }
         m_havePlane = have;
         m_groundGap = 0.f;
-        originG.y += m_quads->roofed(target, originG) ? 0.75f : 1.5f;
     }
     // + car_reset_drivetrain : the motion and a part of the drivetrain state are cleared; pedals, engine speed and tyre state stay
     for (int k = 0; k < 3; ++k)
@@ -675,7 +697,7 @@ void Nfs3Vehicle::placeOnRoad(glm::vec3& originG)
     m_state.pedalGear.selector.state = m_state.pedalGear.selector.requested = physics::GearNeutral + 1;   // first gear
     m_state.pedalGear.selector.pending = 0;
     setRows(m_state, glm::vec3(m_axes[0], m_axes[1], m_axes[2]), glm::vec3(m_axes[3], m_axes[4], m_axes[5]), glm::vec3(m_axes[6], m_axes[7], m_axes[8]));
-    m_airCounter = 1;
+    m_airCounter = 0;
 }
 
 bool Nfs3Vehicle::userReset()
@@ -737,6 +759,7 @@ void Nfs3Vehicle::wheelQueries(const glm::vec3& originG)
 void Nfs3Vehicle::tick(const VehicleInput& in)
 {
     if (m_beforeTick) m_beforeTick();
+    if (!m_active) return;   // hidden (car+0x89 == 0): the car's tasks do nothing
     bool resetNow = false;
     using namespace physics;
     m_prevPos = m_pos; m_prevForward = m_forward; m_prevUp = m_up;
@@ -1222,7 +1245,7 @@ void Nfs3Vehicle::writeAiRecord(uint8_t* rec) const
         i(0x1c, m_quadCursor.slice);
         i(0x7c, m_quadCursor.index);
     }
-    rec[0x89] = 1;
+    rec[0x89] = m_active ? 1 : 0;
     rec[0x8a] = 0;
     rec[0x8b] = m_tookOff ? 1 : 0;
     for (int k = 0; k < 3; ++k)
@@ -1250,6 +1273,15 @@ void Nfs3Vehicle::writeAiRecord(uint8_t* rec) const
     i(0x18c, m_underType);
     i(0x204, m_lap);
     i(0x208, m_lapBack);   // car+0x2c4 (finished) belongs to the race statistics task (physics::raceStats)
+}
+
+void Nfs3Vehicle::readAiMotion(const uint8_t* rec)
+{
+    for (int k = 0; k < 3; ++k)
+    {
+        std::memcpy(&m_state.velocity[k], rec + 0xa4 + 4 * k, 4);
+        std::memcpy(&m_state.angularVelocity[k], rec + 0xe4 + 4 * k, 4);
+    }
 }
 
 void Nfs3Vehicle::readAiResult(const uint8_t* rec)
