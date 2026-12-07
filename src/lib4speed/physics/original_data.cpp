@@ -19,6 +19,8 @@ OriginalData neutral()
     for (int& r : d.clutchSlipRate) r = 50;
     for (auto& row : d.aiSurfaceGrip) for (float& g : row) g = 1.0f;
     for (int& st : d.driverStyle) st = 1;
+    for (int& v : d.driverSteady) v = 1;
+    for (int& v : d.driverPace) v = 2;
     return d;
 }
 
@@ -91,7 +93,12 @@ bool loadOriginalData(const std::filesystem::path& gameFolder)
     std::memcpy(d.surfaceGrip, &img.bytes[grip], sizeof(d.surfaceGrip));
     std::memcpy(d.clutchSlipRate, &img.bytes[slip], sizeof(d.clutchSlipRate));
     std::memcpy(d.aiSurfaceGrip, &img.bytes[aiGrip], sizeof(d.aiSurfaceGrip));
-    for (int i = 0; i < 14; ++i) std::memcpy(&d.driverStyle[i], &img.bytes[drivers + 24 * size_t(i)], 4);
+    for (int i = 0; i < 14; ++i)
+    {
+        std::memcpy(&d.driverStyle[i], &img.bytes[drivers + 24 * size_t(i)], 4);
+        std::memcpy(&d.driverSteady[i], &img.bytes[drivers + 24 * size_t(i) + 4], 4);
+        std::memcpy(&d.driverPace[i], &img.bytes[drivers + 24 * size_t(i) + 8], 4);
+    }
     for (const auto& row : d.aiSurfaceGrip) for (float g : row) if (!(g >= 0.1f && g <= 1.5f)) return false;
     for (int st : d.driverStyle) if (st < 0 || st > 3) return false;
     // plausibility: grip factors between 0.1 and 1.5, slip rates between 1 and 1000 (another executable would give nonsense here)
