@@ -528,7 +528,7 @@ int main(int argc, char* argv[])
                 const int trackNumber = folder.size() > 3 ? int(std::strtol(folder.c_str() + 3, nullptr, 16)) : 0;
                 useAi = aiWorld.init(trackDir, trackNumber, false, aiError);
                 if (!useAi) std::fprintf(stderr, "AI not available (%s): stand-in opponents\n", aiError.c_str());
-                else aiWorld.addCar(&vehicle, spec, false, 0);
+                else { aiWorld.addCar(&vehicle, spec, false, 0); aiWorld.setLaps(maxLaps); }
             }
             for (size_t i = 1; i < scene.cars.size(); ++i)   // the opponents on a grid ahead of the player, two abreast
             {
@@ -926,6 +926,7 @@ int main(int argc, char* argv[])
                 }
                 hd.racers = int(all.size()); hd.position = 1;
                 for (size_t k = 1; k < all.size(); ++k) if (progTotal[k] > progTotal[0]) ++hd.position;
+                if (useAi && aiWorld.rank(0) > 0) hd.position = aiWorld.rank(0);   // the original's ranking (finished racers first, then progress)
             }
             hd.lap = std::min(lapNumber, maxLaps); hd.laps = maxLaps; hd.bestLap = bestLap;
             hd.lapTime = raceRunning ? virtualTime - lapStart : 0.f;

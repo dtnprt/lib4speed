@@ -44,6 +44,11 @@ struct AiRace
     uint8_t* hornTable = nullptr; // 4 sound slots of 0x38 bytes (car, ..., horn requests at +0x20..+0x2c); may be null
     uint8_t* leader = nullptr;    // the human racer furthest ahead (set by updateLeader)
     int leaderPhase = 0;          // 0 no opponent ahead of him, 1 some, 2 all
+    std::vector<uint8_t*> racers; // the cars that are ranked (racers, no traffic)
+    int laps = 0;                 // laps of the race
+    int arrestsToWin = -1;        // a human police car wins with this many arrests (car+0x2cc)
+    const uint16_t* retired = nullptr;   // per slot: a split screen player who left the race (not ranked); may be null
+    uint32_t* crtSeed = nullptr;  // the C library's rand() state; null: rand() gives 0
 };
 
 /* per track tuning of the opponents (set at the race start from the game mode and the race options) */
@@ -245,6 +250,11 @@ void pullOverScore(const AiRoad& road, const AiCar& car);               // votes
 void restartBrain(const AiRoad& road, const AiCar& car);                // back to racing (state 1), with a reset if asked
 void brain(const AiRoad& road, const AiCar& car);
 /* the race setup and the reactions to hits (run from the collision and the post collision tasks) */
+/* the race statistics task of every racer: top speed per lap, lap times, the gap to the leader, the finish (car+0x2c4 = 3), and
+ * car+0x224 (progress in slices) / car+0x228 (the tick it was reached), which the ranking sorts by */
+void raceStats(const AiRoad& road, const AiCar& car);
+void rankCars(const AiRoad& road);   // car+0x2bc = 1.. by the race order (0 for cars not ranked)
+int crtRand(const AiRace& race);
 void initSlotTable(const AiRoad& road, const AiCar& car);              // the revenge values by the driver's pace (computer cars)
 void objectHitReaction(const AiRoad& road, const AiCar& car);           // slow and hit: back up
 void wallHitReaction(const AiRoad& road, const AiCar& car, const float* wallNormal);   // the same when the wall is ahead

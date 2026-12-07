@@ -1735,4 +1735,114 @@ void carHitReaction(const AiRoad& road, const AiCar& car)
     car.i(0x65c) = race.tick + d;
 }
 
+int crtRand(const AiRace& race)
+{
+    if (!race.crtSeed) return 0;
+    *race.crtSeed = *race.crtSeed * 0x41c64e6du + 0x3039u;
+    return int((*race.crtSeed >> 16) & 0x7fff);
+}
+
+void raceStats(const AiRoad& road, const AiCar& car)
+{
+    const AiRace& race = road.race;
+    const AiCar perf = physics::perf(road, car);
+    const int statLap = car.i(0x234);
+    if (statLap < 8 && car.f(0x4f4) > car.f(0x298 + 4 * uint32_t(statLap)))
+    {
+        float& top = car.f(0x298 + 4 * uint32_t(statLap));
+        if (car.category() & 8)
+        {   // a computer racer's top speed is shown a little below its car's maximum
+            if (race.playerCount >= 2)
+            {
+                const float k = float(double(float(car.slot())) * double(0.100000001f));
+                const float limit = perf.f(0x1cc) - k;
+                top = car.f(0x4f4) > limit ? limit : car.f(0x4f4);
+            }
+            else
+            {
+                const float limit = float(double(perf.f(0x1cc)) - double(crtRand(race)) * 1.52587890625e-05 * 3.0);
+                top = limit >= car.f(0x4f4) ? car.f(0x4f4) : float(double(perf.f(0x1cc)) - double(crtRand(race)) * 1.52587890625e-05 * 3.0);
+            }
+        }
+        else
+            top = car.f(0x4f4);
+        if (top > car.f(0x2b8)) car.f(0x2b8) = top;
+    }
+    if ((car.category() & 1) && car.i(0x204) != car.i(0x234) && car.i(0x2c4) != 3)
+    {   // a lap is done: its time, the gap to the leader's time of that lap
+        const uint32_t at = 0x240 + 4 * uint32_t(car.i(0x234));
+        car.i(at) = race.tick - car.i(0x238);
+        car.i(0x238) = race.tick;
+        int leaderTime = 0;
+        for (uint8_t* o : race.cars)
+            if (AiCar{o}.i(0x2bc) == 1) leaderTime = AiCar{o}.i(at);
+        car.i(0x23c) = car.i(at) - leaderTime;
+        car.i(0x234) = car.i(0x204);
+        if (car.i(0x204) == race.laps && !(car.category() & 0x80) && car.i(0x2c4) != 4)
+        {   // finished
+            car.i(0x228) = race.tick;
+            car.i(0x2c4) = 3;
+            car.i(0x238) -= 0x200;
+            car.i(0x224) = race.laps * road.count;
+        }
+    }
+    if ((car.category() & 0x20) && (car.category() & 4) && race.arrestsToWin == car.i(0x2cc) && car.i(0x2c4) != 3)
+    {
+        car.i(0x224) = 0;
+        car.i(0x2c4) = 3;
+        car.i(0x228) = race.tick;
+        car.i(0x238) = race.tick;
+    }
+    if (car.i(0x1c) != car.i(0x22c))
+    {
+        car.i(0x22c) = car.i(0x1c);
+        if (car.i(0x2c4) != 3 && car.i(0x2c4) != 4)
+        {
+            car.i(0x228) = race.tick;
+            const int s = road.reverse ? road.count - car.i(0x22c) : car.i(0x22c);
+            car.i(0x224) = (car.i(0x234) - car.i(0x208)) * road.count + s;
+        }
+    }
+}
+
+namespace {
+/* the ranking's comparison: > 0 when b goes before a. Finished racers first by their finish time, then by progress and the tick it was reached */
+int rankCompare(const AiCar& a, const AiCar& b)
+{
+    const bool aDone = (a.category() & 1) && a.i(0x2c4) == 3, bDone = (b.category() & 1) && b.i(0x2c4) == 3;
+    if (aDone && bDone) return b.i(0x238) > a.i(0x238) ? -1 : 1;
+    if (aDone) return -1;
+    if (bDone) return 1;
+    if (a.i(0x224) > b.i(0x224)) return -1;
+    if (a.i(0x224) != b.i(0x224)) return 1;
+    return b.i(0x228) > a.i(0x228) ? -1 : 1;
+}
+}
+
+void rankCars(const AiRoad& road)
+{
+    const AiRace& race = road.race;
+    std::vector<uint8_t*> list;
+    for (uint8_t* c : race.racers) AiCar{c}.i(0x2bc) = 0;
+    for (uint8_t* c : race.racers)
+    {
+        const AiCar r{c};
+        if (r.category() & 0x80) continue;
+        if ((r.category() & 1) && r.i(0x2c4) == 4) continue;
+        if ((r.category() & 4) && race.playerCount > 1 && race.retired && race.retired[r.slot()]) continue;
+        list.push_back(c);
+    }
+    // the C library's qsort: below 16 elements a shell sort with the gaps 3 and 1 (the gap 3 pass sorts only the elements 0, 3, 6, ...)
+    const size_t n = list.size();
+    if (n > 1)
+        for (size_t gap = 3; gap >= 1; gap -= 2)
+        {
+            for (size_t i = gap; i < n; i += gap)
+                for (size_t j = i; j > 0 && rankCompare(AiCar{list[j - gap]}, AiCar{list[j]}) > 0; j -= gap)
+                    std::swap(list[j - gap], list[j]);
+            if (gap == 1) break;
+        }
+    for (size_t k = 0; k < n; ++k) AiCar{list[k]}.i(0x2bc) = int(k + 1);
+}
+
 } // namespace lib4speed::physics

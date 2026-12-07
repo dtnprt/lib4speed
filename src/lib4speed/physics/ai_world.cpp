@@ -72,6 +72,7 @@ bool AiWorld::init(const std::string& trackFolder, int trackNumber, bool reverse
     race.restartCounts = reinterpret_cast<int32_t*>(m_mem.data() + alloc(8 * 5 * 4));
     race.randomState = &m_random;
     race.randomLast = &m_randomLast;
+    race.crtSeed = &m_crtSeed;
     race.started = false;
     race.carBySlot = [this](int slot) { return m_mem.data() + m_cars[size_t(slot)].rec; };
     m_road.record = [this](uint32_t ref) { return ref ? m_mem.data() + ref : nullptr; };
@@ -131,6 +132,7 @@ void AiWorld::addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, i
     m_cars.push_back(c);
     AiRace& race = m_road.race;
     race.cars.push_back(m_mem.data() + c.rec);
+    race.racers.push_back(m_mem.data() + c.rec);
     (computer ? race.opponents : race.humans).push_back(m_mem.data() + c.rec);
     race.humanCount = int(race.humans.size());
     race.playerCount = race.humanCount;
@@ -142,6 +144,13 @@ void AiWorld::addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, i
         vehicle->setHitReaction([this, slot](int kind, float impulse, const Nfs3Vehicle* other, const float* normal) { hitReaction(slot, kind, impulse, other, normal); });
     }
     else if (slot == 0) vehicle->setBeforeTick([this] { tick(); });
+}
+
+void AiWorld::setRaceStarted(bool started)
+{
+    if (started && !m_road.race.started)   // the lap clocks start with the race
+        for (Car& c : m_cars) AiCar{m_mem.data() + c.rec}.i(0x238) = m_tick;
+    m_road.race.started = started;
 }
 
 void AiWorld::tick()
@@ -156,6 +165,9 @@ void AiWorld::tick()
         trackPosition(m_road, r);
         updateProgress(m_road, r);
     }
+    for (uint8_t* c : race.racers)   // the race statistics task (lap times, finish, progress for the ranking), then the ranking
+        if (AiCar{c}.category() & 0x0c) raceStats(m_road, AiCar{c});
+    rankCars(m_road);
     for (uint8_t* h : race.humans) updateLeader(race, AiCar{h});
     for (Car& c : m_cars)
         if (c.computer) brain(m_road, AiCar{m_mem.data() + c.rec});
@@ -166,7 +178,7 @@ void AiWorld::tick()
         for (Car& c : m_cars)
         {
             const AiCar r{m_mem.data() + c.rec};
-            std::printf(" | s%d sl %d pr %d v %.1f want %.1f lane %d st %d", r.slot(), r.slice(), r.progress(), double(r.trackSpeed()), double(r.desiredSpeed()), r.lane(), r.i(0x6e0));
+            std::printf(" | s%d sl %d pr %d v %.1f want %.1f lane %d st %d rk %d lap %d fin %d t %d", r.slot(), r.slice(), r.progress(), double(r.trackSpeed()), double(r.desiredSpeed()), r.lane(), r.i(0x6e0), r.i(0x2bc), r.i(0x204), r.i(0x2c4), r.i(0x238));
         }
         std::printf("\n");
         std::fflush(stdout);
