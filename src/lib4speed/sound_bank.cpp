@@ -18,11 +18,12 @@ bool SoundBank::load(const std::vector<uint8_t>& b)
     sounds.clear();
     if (b.size() < 0x14 || std::memcmp(b.data(), "BNKl", 4) != 0) return false;
     const int count = b[6] | b[7] << 8;
-    if (0x14 + 4 * size_t(count) > b.size()) return false;
+    const size_t table = b[4] == 2 ? 0x0c : 0x14;   // version 2 (the sfx banks) has a shorter header than version 4 (car.bnk)
+    if (table + 4 * size_t(count) > b.size()) return false;
     sounds.resize(size_t(count));
     for (int i = 0; i < count; ++i)
     {
-        const size_t at = 0x14 + 4 * size_t(i);
+        const size_t at = table + 4 * size_t(i);
         const uint32_t rel = le32(&b[at]);
         if (rel == 0) continue;
         size_t o = at + rel;
@@ -33,6 +34,7 @@ bool SoundBank::load(const std::vector<uint8_t>& b)
         bool inZone = false;
         auto flush = [&] {
             if (!sample.count(0x85) || !sample.count(0x88)) return;
+            if (sample.count(0x83) && sample[0x83] != 0) { sample.clear(); return; }   // compressed (codec 7, EA ADPCM): not read yet
             std::map<int, int64_t> t = patch;
             for (auto& [k, v] : zone) t[k] = v;
             SoundZone z;

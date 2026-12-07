@@ -17,7 +17,9 @@ struct SoundParams {
     float rpm = 900.f, redline = 6000.f;
     float throttle = 0.f;       // 0..1 (load)
     float speed = 0.f;          // m/s
-    float tyreSlide = 0.f;      // 0..1 squeal strength
+    float tyreSlide = 0.f;      // 0..1 squeal strength (the stand-in without gen.bnk)
+    int tyreSound[2] = {0, 0};          // per axle (front, rear): the surface's tyre sound (car+0x990, 0 = none), from Nfs3Vehicle::tyreSound
+    float tyreStrength[2] = {0.f, 0.f}; // 0..10
     float impact = 0.f;         // m/s of a new wall hit (one-shot)
     bool airborne = false;
     int airTicks = 0;           // car+0x164: ticks in the air (the engine's pitch range widens after 5)
@@ -57,6 +59,12 @@ private:
     double m_dumpClock = 0.0;
     struct Voice { const SoundZone* zone = nullptr; double pos = 0.0; int layer = 0; };
     std::vector<Voice> m_voices;
+    // the tyres (channels 8 and 10): a sample of gen.bnk per axle, pitch bend and volume per tick
+    std::shared_ptr<SoundBank> m_sfx;
+    std::atomic<int> m_tyreSample[2] = {-1, -1}, m_tyreBend[2] = {64, 64}, m_tyreVol[2] = {0, 0};
+    int m_tyreStarted[2] = {-1, -1};   // main thread: the sample of the channel (])
+    struct TyreVoice { int sample = -1; double pos = 0.0; };
+    TyreVoice m_tyreVoice[2];
     // synth state
     double m_phase = 0.0, m_rpmSmooth = 900.0, m_thr = 0.0, m_slideSmooth = 0.0, m_speedSmooth = 0.0;
     float m_burble = 0.f, m_lp1 = 0.f, m_lp2 = 0.f, m_noiseLp = 0.f, m_squealPhase = 0.f, m_impactEnv = 0.f, m_impactPhase = 0.f;

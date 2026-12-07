@@ -1,4 +1,6 @@
 #include "sound.h"
+
+#include <fstream>
 #include "physics/original_data.h"
 
 #include <SDL3/SDL.h>
@@ -45,6 +47,13 @@ bool SoundEngine::loadCar(const std::string& carDir)
         SDL_Log("sound: no engine samples in %s/car.viv, synthesised engine", carDir.c_str());
         return false;
     }
+    {   // the general sound effects (slot 2 of the original: gamedata/audio/sfx/gen.bnk): tyres, ...
+        auto sfx = std::make_shared<SoundBank>();
+        std::ifstream f(carDir + "/../../audio/sfx/gen.bnk", std::ios::binary);
+        const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), {});
+        if (sfx->load(bytes) && sfx->sounds.size() > 47) { if (m_stream) SDL_LockAudioStream(m_stream); m_sfx = sfx; if (m_stream) SDL_UnlockAudioStream(m_stream); }
+        else SDL_Log("sound: no gamedata/audio/sfx/gen.bnk next to %s, synthesised tyres", carDir.c_str());
+    }
     std::vector<Voice> voices;
     for (int layer = 0; layer < 2; ++layer)   // = sample 0 (on the throttle), = sample 1 (off)
         for (const SoundZone& z : bank->sounds[size_t(layer)].zones) voices.push_back({&z, 0.0, layer});
@@ -81,6 +90,29 @@ void SoundEngine::set(const SoundParams& p, float dt)
         m_bend = bend;
         m_volOn = engineVolume * near * on >> 14;
         m_volOff = engineVolume * near * off >> 14;
+        // the tyres: for the own car (distance term 127), sample by surface (kind 6)
+        constexpr int sfxVolume = 95;   // the effects slider
+        for (int a = 0; a < 2; ++a)
+        {
+            if (p.tyreSound[a] == 0) { m_tyreStarted[a] = -1; m_tyreSample[a] = -1; continue; }   // the voice stops
+            int sample = 0x2c;
+            switch (p.tyreSound[a]) { case 1: sample = 0x2a; break; case 2: sample = 0x2f; break; case 3: sample = 0x2d; break; case 4: sample = 0x2e; break;
+                                      case 7: sample = 0x29; break; case 14: sample = 0x2b; break; default: break; }
+            const int fixed = int(std::lrint(double(std::min(std::max(p.tyreStrength[a], 0.f), 10.f)) * 65536.0));
+            if (fixed <= 0) { m_tyreStarted[a] = -1; m_tyreSample[a] = -1; continue; }
+            const int v = std::min(int(int64_t(fixed) * 127 / 0xa0000), 127);
+            int bend = v, vol = 127 * v / 127;
+            if (sample == 0x2e) bend = std::min(bend, 64);
+            if (sample == 0x2c) bend = std::max(bend - 60, 0);
+            if (m_tyreStarted[a] != sample)
+            {   // a new sample starts silent at the middle pitch, the next tick sets both
+                m_tyreStarted[a] = sample;
+                m_tyreBend[a] = 64; m_tyreVol[a] = 0; m_tyreSample[a] = sample;
+                continue;
+            }
+            m_tyreBend[a] = bend;
+            m_tyreVol[a] = vol * sfxVolume * 63 >> 14;   // channels 8..11: SNDvol(x * * 63 >> 14)
+        }
     }
 }
 
@@ -168,6 +200,7 @@ void SoundEngine::render(float* out, int frames)
             m_impactEnv *= 0.99955f;
         }
         if (!m_voices.empty()) eng = 0.f;
+        if (m_sfx) squeal = 0.f;
         float s = (eng + wind + squeal + hit) * master;
         out[2 * i] = s;
         out[2 * i + 1] = s;
@@ -204,6 +237,38 @@ void SoundEngine::render(float* out, int frames)
             }
         }
     }
+    if (m_sfx)
+        for (int a = 0; a < 2; ++a)
+        {   // the tyre voices: one zone of a gen.bnk sound, pitch bent like the engine, looped
+            TyreVoice& tv = m_tyreVoice[a];
+            const int sample = m_tyreSample[a].load();
+            if (sample != tv.sample) { tv.sample = sample; tv.pos = 0.0; }
+            if (sample < 0 || size_t(sample) >= m_sfx->sounds.size() || m_sfx->sounds[size_t(sample)].zones.empty()) continue;
+            const SoundZone& z = m_sfx->sounds[size_t(sample)].zones[0];
+            const int cents = z.baseCents + (m_tyreBend[a].load() - 64) * z.bendRangeCents / 64;
+            const double step = std::exp2(double(cents) / 1200.0) * double(z.rate) / double(kRate);
+            const float gain = float(m_tyreVol[a].load()) / 127.f * float(z.volume) / 127.f * master * 0.5f;
+            const int frames0 = int(z.pcm.size()) / z.channels;
+            const int loopEnd = z.loopEnd >= 0 ? std::min(z.loopEnd, frames0 - 1) : frames0 - 1;
+            for (int i = 0; i < frames; ++i)
+            {
+                if (tv.pos > double(loopEnd))
+                {
+                    if (z.loopStart < 0) break;
+                    tv.pos -= double(loopEnd + 1 - z.loopStart);
+                }
+                const int k = int(tv.pos);
+                const float f = float(tv.pos - k);
+                const int k1 = k + 1 > loopEnd ? (z.loopStart >= 0 ? z.loopStart : k) : k + 1;
+                for (int c = 0; c < 2; ++c)
+                {
+                    const int ch = z.channels == 2 ? c : 0;
+                    const float x0 = z.pcm[size_t(k * z.channels + ch)], x1 = z.pcm[size_t(k1 * z.channels + ch)];
+                    out[2 * i + c] += (x0 + (x1 - x0) * f) * (1.f / 32768.f) * gain;
+                }
+                tv.pos += step;
+            }
+        }
     for (int i = 0; i < 2 * frames; ++i) out[i] = std::max(-1.f, std::min(1.f, out[i]));
 }
 

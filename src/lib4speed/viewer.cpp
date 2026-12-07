@@ -798,12 +798,13 @@ int main(int argc, char* argv[])
                     SoundParams sp;
                     sp.rpm = vehicle.rpm(); sp.redline = soundRedline; sp.throttle = lastInput.throttle; sp.speed = vehicle.speed();
                     sp.pedal = vehicle.pedalByte(); sp.airTicks = vehicle.airTicks();
+                    for (int a = 0; a < 2; ++a) { const auto ts = vehicle.tyreSound(a); sp.tyreSound[a] = ts.sound; sp.tyreStrength[a] = ts.strength; }
                     sp.tyreSlide = vehicle.airborne() ? 0.f : std::min(1.f, std::max(0.f, std::max(vehicle.slideFront(), vehicle.slideRear()) - 2.f) / 6.f) * std::min(1.f, std::max(0.f, std::fabs(vehicle.speed()) - 6.f) / 10.f);
                     sp.impact = vehicle.takeImpact(); sp.airborne = vehicle.airborne();
                     sound.set(sp, dt);
                     static std::FILE* soundDump = SDL_getenv("L4S_SOUND_DUMP") ? std::fopen(SDL_getenv("L4S_SOUND_DUMP"), "wb") : nullptr;
                     if (soundDump) { sound.renderToFile(soundDump, dt); std::fflush(soundDump); }
-                    if (SDL_getenv("L4S_SOUND_TRACE")) std::printf("SND rpm %.0f pedal %d air %d\n", double(sp.rpm), sp.pedal, sp.airTicks);
+                    if (SDL_getenv("L4S_SOUND_TRACE")) std::printf("SND rpm %.0f pedal %d air %d tyre %d %.2f %d %.2f\n", double(sp.rpm), sp.pedal, sp.airTicks, sp.tyreSound[0], double(sp.tyreStrength[0]), sp.tyreSound[1], double(sp.tyreStrength[1]));
                 }
                 steer = vehicle.steerAngle();
                 carSpeed = vehicle.speed();

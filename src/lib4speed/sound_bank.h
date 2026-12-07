@@ -1,4 +1,4 @@
-/* lib4speed: EA sound banks (BNKl version 4, the format of NFS3's car.bnk and the sfx banks). Each sound is a 'PT' patch: a list of
+/* lib4speed: EA sound banks (BNKl version 4 like NFS3's car.bnk, version 2 like the sfx banks). Each sound is a 'PT' patch: a list of
    tagged parameters and one or more zones, each with its own 16 bit PCM sample. The game's sound library (statically linked: SNDplay,
    SNDpitchbend, SNDvol) reads the tags below; the samples are loaded from the user's game data at run time. */
 #pragma once
