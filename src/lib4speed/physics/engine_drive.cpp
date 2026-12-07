@@ -1,4 +1,5 @@
 #include "engine_drive.h"
+#include "original_data.h"
 
 #include <algorithm>
 #include <cmath>
@@ -9,8 +10,6 @@ namespace lib4speed::physics {
 
 namespace {
 
-// per gear rpm change rate while the clutch slips (the original keeps this table in the code bytes)
-constexpr int kSlipRate[8] = {50, 50, 10, 20, 50, 50, 50, 50};
 
 inline int clampInt(int v, int lo, int hi) { return std::max(lo, std::min(hi, v)); }
 inline float fabsf_(float v) { return std::fabs(v); }
@@ -212,7 +211,7 @@ float stepEngine(const EngineData& d, const EngineInput& in, EngineState& s)
         if (slipping)
         {
             s.clutchSlip = 1;
-            const int rate = target >= 2000 ? kSlipRate[s.gear] : 200;
+            const int rate = target >= 2000 ? originalData().clutchSlipRate[s.gear] : 200;
             s.rpm -= std::min(slipRpm, rate);
         }
         else if (diff < 0)

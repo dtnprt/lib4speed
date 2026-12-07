@@ -14,6 +14,7 @@
 #include "parity.h"
 #include "knock.h"
 #include "physics/nfs3_vehicle.h"
+#include "physics/original_data.h"
 #include "vehicle.h"
 
 #include <filesystem>
@@ -338,6 +339,9 @@ int main(int argc, char* argv[])
 
     Scene scene;
     std::string error;
+    // the values of the original that live in nfs3.exe (surface grip, clutch): from the game folder three levels above the track
+    if (!physics::loadOriginalData(std::filesystem::path(trackDir) / "../../.."))
+        (void)physics::originalData();   // falls back to $L4S_NFS3_DIR and the usual folders, warns when nothing is found
     if (!loadNfs3Scene(trackDir, scene, error))
     {
         std::fprintf(stderr, "track load failed: %s\n", error.c_str());

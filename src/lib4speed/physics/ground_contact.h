@@ -2,6 +2,7 @@
  * The original keeps ONE plane per polygon under the car (car+0x130 normal, car+0x148 a point on it, car+0x124 a 3x3 basis) and measures the distance of the car's BOX
  * (half sizes car+0x114/0x118/0x11c along the body axes) to that plane; the car touches the ground while the distance is below 0.6, the original's rest value is 0. */
 #pragma once
+#include "original_data.h"
 
 namespace lib4speed::physics {
 
@@ -20,12 +21,11 @@ void mixBasis(const float a[9], const float b[9], float t, float out[9]);
 
 constexpr float kTouchDistance = 0.6f;   // distance >= 0.6 means the car is in the air
 
-/* the original's surface grip table (indexed by the polygon's surface type = FRD polyData.flags & 0x3f; verified with NFS3_SURF_PROBE on 128 Hometown polygons: types 1, 2, 3, 4, 10, 11 give 1.0, .75, .8, .98, .98, .95).
- * Types 0 and 14 are skipped by the ground handler: the polygon is not solid. */
+/* the grip factor of a road surface type (FRD polyData.flags & 0x3f; checked against the original on 128 Hometown polygons). Types 0 and 14 are skipped by the
+ * ground handler: the polygon is not solid. The values come from the player's nfs3.exe (original_data.h). */
 inline float surfaceGrip(int type)
 {
-    static const float table[16] = {1.0f, 1.0f, 0.75f, 0.8f, 0.98f, 0.8f, 0.65f, 0.95f, 0.75f, 0.6f, 0.98f, 0.95f, 0.95f, 0.8f, 1.0f, 0.6f};
-    return type < 0 ? 1.0f : table[type & 15];
+    return type < 0 ? 1.0f : originalData().surfaceGrip[type & 15];
 }
 
 /* n . (pos - point) - sum |n . axis_i| * half_i, axes = the body axes (rows right, up, forward), 100 when `frozen` (car+0x184) */

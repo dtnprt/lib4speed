@@ -29,7 +29,7 @@ void loadCar(const GameMemory& m, uint32_t car, CarParams& p, CarWorld& w, CarSt
     p.driveSplitFront = m.f32(perf + 0x1d0); p.maxBrake = m.f32(perf + 0x1d8); p.brakeBias = m.f32(perf + 0x1dc); p.weightTransfer = m.f32(perf + 0x234); p.steerScale = m.f32(perf + 0x23c); p.gripScale = m.f32(perf + 0x248);
     p.stiffness = m.f32(perf + 0x24c); p.rollFactor = m.f32(perf + 0x254); p.yawFactor = m.f32(perf + 0x258); p.absOn = m.u8(perf + 0x1d4) != 0; p.driverGrip = m.f32(drv + 0x58); p.driverSkill = m.f32(drv + 0x54);
     p.massA = m.f32(car + 0xb0); p.massB = m.f32(car + 0x100);
-    p.playerCount = m.i32(0x6fd3b0); p.gameMode = m.i32(0x6fd3b8); p.flag6fd4a4 = m.i32(0x6fd4a4); p.flags6fd4fc = m.u8(0x6fd4fc); p.tick = m.i32(0x7d3684);
+    p.playerCount = m.i32(0x6fd3b0); p.gameMode = m.i32(0x6fd3b8); p.arcadeRace = m.i32(0x6fd4a4); p.raceOptionFlags = m.u8(0x6fd4fc); p.tick = m.i32(0x7d3684);
     d.driverSkill = p.driverSkill; d.playerCount = p.playerCount; d.gameMode = p.gameMode; pgd.tick = p.tick;
     // world
     w.contact = m.f32(car + 0x134); w.flag524 = int(m.u32(car + 0x524)); w.flag184 = int(m.u32(car + 0x184)); w.surface = m.i32(car + 0x160); w.airborne = m.u16(car + 0x164);
@@ -141,8 +141,8 @@ void dumpCarParams(const CarParams& p)
     std::printf("PF driverSkill %.9g\n", double(p.driverSkill));
     std::printf("PF playerCount %.9g\n", double(p.playerCount));
     std::printf("PF gameMode %.9g\n", double(p.gameMode));
-    std::printf("PF flag6fd4a4 %.9g\n", double(p.flag6fd4a4));
-    std::printf("PF flags6fd4fc %.9g\n", double(p.flags6fd4fc));
+    std::printf("PF arcadeRace %.9g\n", double(p.arcadeRace));
+    std::printf("PF raceOptionFlags %.9g\n", double(p.raceOptionFlags));
 }
 
 } // namespace lib4speed::physics

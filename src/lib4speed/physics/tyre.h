@@ -44,8 +44,8 @@ struct TyreCar {
     // driver and race
     float driverGrip = 1.f;     // driver+0x58
     int tick = 0;
-    int flag6fd4a4 = 0;         // race flag
-    uint8_t flags6fd4fc = 0;    // race flags (bit 0x20: arcade handling)
+    int arcadeRace = 0;         // arcade race flag (with raceOptionFlags bit 0x01: arcade handling in the car tick)
+    uint8_t raceOptionFlags = 0;    // race option flags (bit 0x01 arcade, bit 0x20 arcade tyre grip)
     int playerCount = 1;
     int gameMode = 0;
 };

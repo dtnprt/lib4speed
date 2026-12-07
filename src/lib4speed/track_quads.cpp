@@ -78,7 +78,7 @@ void TrackQuads::follow(Cursor& c, const glm::vec3& p) const
     if (m_slices.empty())
         return;
     if (c.valid())
-    {   // the car's own query: stays on its quad while the point is inside, a point past the end of a strip is clamped onto it
+    {   // the car's own query : stays on its quad while the point is inside, a point past the end of a strip is clamped onto it
         const Query q = query(c, p);
         if (q.found) { c = q.at; return; }
     }

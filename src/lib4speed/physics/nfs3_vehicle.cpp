@@ -36,7 +36,7 @@ bool Nfs3Vehicle::init(const CarSpec& spec, const Road* road, const glm::vec3& g
         return false;
     }
     if (std::getenv("L4S_PHYS_TRACE")) physics::dumpCarParams(m_params);
-    if (std::getenv("L4S_PHYS_TRACE")) std::printf("PARAMS split %.6g maxBrake %.6g bias %.6g wt %.6g steer %.6g grip %.6g stiff %.6g roll %.6g yaw %.6g abs %d massA %.6g massB %.6g drvGrip %.6g drvSkill %.6g players %d mode %d f4a4 %d f4fc 0x%x tick %d\n", double(m_params.driveSplitFront), double(m_params.maxBrake), double(m_params.brakeBias), double(m_params.weightTransfer), double(m_params.steerScale), double(m_params.gripScale), double(m_params.stiffness), double(m_params.rollFactor), double(m_params.yawFactor), int(m_params.absOn), double(m_params.massA), double(m_params.massB), double(m_params.driverGrip), double(m_params.driverSkill), m_params.playerCount, m_params.gameMode, m_params.flag6fd4a4, unsigned(m_params.flags6fd4fc), m_params.tick);
+    if (std::getenv("L4S_PHYS_TRACE")) std::printf("PARAMS split %.6g maxBrake %.6g bias %.6g wt %.6g steer %.6g grip %.6g stiff %.6g roll %.6g yaw %.6g abs %d massA %.6g massB %.6g drvGrip %.6g drvSkill %.6g players %d mode %d f4a4 %d f4fc 0x%x tick %d\n", double(m_params.driveSplitFront), double(m_params.maxBrake), double(m_params.brakeBias), double(m_params.weightTransfer), double(m_params.steerScale), double(m_params.gripScale), double(m_params.stiffness), double(m_params.rollFactor), double(m_params.yawFactor), int(m_params.absOn), double(m_params.massA), double(m_params.massB), double(m_params.driverGrip), double(m_params.driverSkill), m_params.playerCount, m_params.gameMode, m_params.arcadeRace, unsigned(m_params.raceOptionFlags), m_params.tick);
     for (int i = 0; i < 3; ++i) m_half[i] = float(spec.halfSize[i]);
     m_wheelRadius = float(spec.rearWheelRadius());
     m_wheelBase = float(spec.wheelBase);
@@ -191,7 +191,7 @@ bool Nfs3Vehicle::roadPlaneEnabled() const
 bool Nfs3Vehicle::groundPlane(const glm::vec3& originViewer, physics::GroundPlane& plane) const
 {
     if (roadPlaneEnabled())
-    {   // the original's plane: the road polygon under the point; stored normal, first vertex, quantised basis
+    {   // the original's plane : the road polygon under the point; stored normal, first vertex, quantised basis
         const glm::vec3 p = toGame(originViewer);
         TrackQuads::Cursor c = m_quadCursor;
         m_quads->follow(c, p);
@@ -466,7 +466,7 @@ bool Nfs3Vehicle::wallContact(glm::vec3& originG)
     if (!m_quads || m_quads->empty())
         return false;
     m_quads->follow(m_quadCursor, originG);
-    // the pose of the next tick: the axes turned by w / 32 (no re-orthonormalisation here)
+    // the pose of the next tick : the axes turned by w / 32 (no re-orthonormalisation here)
     float predicted[9];
     {
         const float ang[3] = {m_state.angularVelocity[0] * kDt, m_state.angularVelocity[1] * kDt, m_state.angularVelocity[2] * kDt};
@@ -475,7 +475,7 @@ bool Nfs3Vehicle::wallContact(glm::vec3& originG)
         else std::copy(m_axes, m_axes + 9, predicted);
     }
     const float X = m_half[0], Y = m_half[1], Z = m_half[2];
-    // the box corners: four at the height of the origin on the ground, the eight box corners in the air
+    // the box corners : four at the height of the origin on the ground, the eight box corners in the air
     static const float g4[4][3] = {{-1, 0, 1}, {1, 0, 1}, {1, 0, -1}, {-1, 0, -1}};
     static const float a8[8][3] = {{-1, 1, 1}, {1, 1, 1}, {1, 1, -1}, {-1, 1, -1}, {-1, -1, 1}, {1, -1, 1}, {1, -1, -1}, {-1, -1, -1}};
     const bool air = m_airCounter != 0;
@@ -661,7 +661,7 @@ void Nfs3Vehicle::placeOnRoad(glm::vec3& originG)
         m_groundGap = 0.f;
         originG.y += m_quads->roofed(target, originG) ? 0.75f : 1.5f;
     }
-    // + car_reset_drivetrain: the motion and a part of the drivetrain state are cleared; pedals, engine speed and tyre state stay
+    // + car_reset_drivetrain : the motion and a part of the drivetrain state are cleared; pedals, engine speed and tyre state stay
     for (int k = 0; k < 3; ++k)
         m_state.velocity[k] = m_state.angularVelocity[k] = m_state.localVelocity[k] = m_state.localAngular[k] = m_state.force[k] = m_state.acceleration[k] = m_state.angularAcceleration[k] = 0.f;
     m_state.slipRatio = m_state.slideFront = m_state.slideRear = 0.f;
@@ -735,7 +735,7 @@ void Nfs3Vehicle::tick(const VehicleInput& in)
     using namespace physics;
     m_prevPos = m_pos; m_prevForward = m_forward; m_prevUp = m_up;
     PedalGearState& pg = m_state.pedalGear;
-    // the input task: the gear request from the buttons (automatic, manual), then the user reset
+    // the input task : the gear request from the buttons (automatic, manual), then the user reset
     {
         const int state = pg.selector.state;
         int request = state;
@@ -850,9 +850,9 @@ void Nfs3Vehicle::tick(const VehicleInput& in)
     if (std::getenv("L4S_FORCE_TRACE")) std::printf("FG %d grav %.6f %.6f %.6f up %.6f %.6f %.6f fwd %.6f %.6f %.6f\n", m_ticks, double(vg.x - vAeroOut.x), double(vg.y - vAeroOut.y), double(vg.z - vAeroOut.z), double(m_state.matrix[3]), double(m_state.matrix[4]), double(m_state.matrix[5]), double(m_state.matrix[6]), double(m_state.matrix[7]), double(m_state.matrix[8]));
     physics::GroundPlane nextPlane, mixPlane; bool nextValid = false, mixValid = false;
     glm::vec3 aheadG = originG;   // the leading bottom point one tick ahead
-    {   // the cursor update: the polygon under the predicted position (origin + v / 32) becomes the plane of the next tick
+    {   // the cursor update : the polygon under the predicted position (origin + v / 32) becomes the plane of the next tick
         physics::GroundPlane& next = nextPlane;
-        // the lookup point: the leading bottom point of the box in the direction of travel: pos + v / 32 + ext0 (v^.axis0) axis0 - ext1 axis1 + ext2 (v^.axis2) axis2
+        // the lookup point : the leading bottom point of the box in the direction of travel: pos + v / 32 + ext0 (v^.axis0) axis0 - ext1 axis1 + ext2 (v^.axis2) axis2
         glm::vec3 lead(0.f);
         const float speed = glm::length(vg);
         if (speed > 0.f)
@@ -865,7 +865,7 @@ void Nfs3Vehicle::tick(const VehicleInput& in)
         static const float cursorK = std::getenv("L4S_CURSOR_K") ? float(std::atof(std::getenv("L4S_CURSOR_K"))) : 0.5f;   // fitted: the original's plane changes at Hometown ticks 100-222 are matched 14 of 17 times with 0.5 (11/17 with 1.0, 6/17 with 0)
         const glm::vec3 predicted = toGame(originG + vg * (kDt * cursorK) + (leadOn ? lead : glm::vec3(0.f)));
         nextValid = groundPlane(predicted, next);
-        // the polygon whose basis is mixed into the correction: looked up at the car origin + the leading edge of the box + v / 32 (full step, not the 0.5 of the distance cursor above)
+        // the polygon whose basis is mixed into the correction : looked up at the car origin + the leading edge of the box + v / 32 (full step, not the 0.5 of the distance cursor above)
         static const float mixK = std::getenv("L4S_MIX_K") ? float(std::atof(std::getenv("L4S_MIX_K"))) : 1.0f;
         aheadG = originG + vg * (kDt * mixK) + lead;
         mixValid = groundPlane(toGame(aheadG), mixPlane);
@@ -990,7 +990,7 @@ void Nfs3Vehicle::tick(const VehicleInput& in)
             settleDrive(glm::vec3(m_state.velocity[0], m_state.velocity[1], m_state.velocity[2]));
         roadLimit(originG);
         carContacts(originG);   // the cars processed after this one
-    }   // the order of the collision task:, then
+    }   // the order of the collision task :, then
     // (runs in the task right after the collision task): on the take-off tick, without an impulse this tick and moving away from the plane (v.n > 0), the angular velocity goes into the body frame,
     // the pitch rate is scaled by 0.15 (the roll/yaw part by 1) and, for the human car (flag 4), coupled to the local forces (z += 0.04 f.x, x -= 0.00354 f.z); then back to the world frame
     (void)impulseBefore;

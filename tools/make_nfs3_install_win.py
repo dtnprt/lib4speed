@@ -3,7 +3,7 @@
 
 Usage: make_nfs3_install_win.py <NFS3 directory> [language]   (language: english german french spanish italian swedish)
 
-Line meaning (derived from nfs3.exe, array at 0x7a2634, 128 bytes per line):
+Line meaning (as nfs3.exe reads it, 128 bytes per line):
  0 language           6 render (gamedata\\render\\pc)      15 fedata\\art           22 fedata\\art\\slides (T%d_%02d.qfs)
  1 unknown (.\\)       7 dashhud                           16 fedata\\text          23 fedata\\art\\track (trkgo.viv, track pics)
  2 audio\\pc (temp.mus) 8 audio\\pc (show%d)                  17 fedata\\text (text.eng) 24 fedata\\art\\showcase

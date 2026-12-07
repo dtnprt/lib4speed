@@ -1,0 +1,110 @@
+#include "original_data.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <vector>
+
+namespace lib4speed::physics {
+
+namespace {
+
+OriginalData neutral()
+{
+    OriginalData d;
+    for (float& g : d.surfaceGrip) g = 1.0f;
+    for (int& r : d.clutchSlipRate) r = 50;
+    return d;
+}
+
+OriginalData g_data = neutral();
+bool g_tried = false;
+
+// where the values sit in nfs3.exe (virtual addresses of the retail executable and its patches)
+constexpr uint32_t kGripTable = 0x55ed30;
+constexpr uint32_t kSlipTable = 0x4a78b6;
+
+struct PeImage
+{
+    std::vector<uint8_t> bytes;
+    uint32_t base = 0;
+    struct Section { uint32_t va, size, raw, rawSize; };
+    std::vector<Section> sections;
+
+    bool open(const std::filesystem::path& p)
+    {
+        std::ifstream f(p, std::ios::binary);
+        if (!f) return false;
+        bytes.assign(std::istreambuf_iterator<char>(f), {});
+        if (bytes.size() < 0x400 || bytes[0] != 'M' || bytes[1] != 'Z') return false;
+        const uint32_t pe = u32(0x3c);
+        if (pe + 0xf8 > bytes.size() || std::memcmp(&bytes[pe], "PE\0\0", 4) != 0) return false;
+        const uint16_t count = uint16_t(bytes[pe + 6] | bytes[pe + 7] << 8);
+        const uint16_t optSize = uint16_t(bytes[pe + 20] | bytes[pe + 21] << 8);
+        base = u32(pe + 24 + 28);
+        for (uint32_t i = 0, s = pe + 24 + optSize; i < count && s + 40 <= bytes.size(); ++i, s += 40)
+            sections.push_back({u32(s + 12), u32(s + 8), u32(s + 20), u32(s + 16)});
+        return true;
+    }
+    uint32_t u32(size_t at) const { uint32_t v; std::memcpy(&v, &bytes[at], 4); return v; }
+    // file offset of a virtual address with n readable bytes, or 0
+    size_t at(uint32_t va, size_t n) const
+    {
+        const uint32_t rva = va - base;
+        for (const Section& s : sections)
+            if (rva >= s.va && rva + n <= s.va + s.rawSize && s.raw + (rva - s.va) + n <= bytes.size()) return s.raw + (rva - s.va);
+        return 0;
+    }
+};
+
+std::filesystem::path findExe(const std::filesystem::path& folder)
+{
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(folder, ec))
+    {
+        std::string name = e.path().filename().string();
+        for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+        if (name == "nfs3.exe") return e.path();
+    }
+    return {};
+}
+
+} // namespace
+
+bool loadOriginalData(const std::filesystem::path& gameFolder)
+{
+    g_tried = true;
+    const std::filesystem::path exe = findExe(gameFolder);
+    PeImage img;
+    if (exe.empty() || !img.open(exe)) return false;
+    const size_t grip = img.at(kGripTable, 16 * 4), slip = img.at(kSlipTable, 8 * 4);
+    if (!grip || !slip) return false;
+    OriginalData d;
+    std::memcpy(d.surfaceGrip, &img.bytes[grip], sizeof(d.surfaceGrip));
+    std::memcpy(d.clutchSlipRate, &img.bytes[slip], sizeof(d.clutchSlipRate));
+    // plausibility: grip factors between 0.1 and 1.5, slip rates between 1 and 1000 (another executable would give nonsense here)
+    for (float g : d.surfaceGrip) if (!(g >= 0.1f && g <= 1.5f)) return false;
+    for (int r : d.clutchSlipRate) if (r < 1 || r > 1000) return false;
+    d.fromGame = true;
+    g_data = d;
+    return true;
+}
+
+const OriginalData& originalData()
+{
+    if (!g_tried)
+    {
+        g_tried = true;
+        bool ok = false;
+        if (const char* dir = std::getenv("L4S_NFS3_DIR")) ok = loadOriginalData(dir);
+        for (const char* dir : {".", "../nfs3/game", "../../nfs3/game"})
+            if (!ok) ok = loadOriginalData(dir);
+        if (!ok) std::fprintf(stderr, "lib4speed: nfs3.exe not found (set L4S_NFS3_DIR): neutral surface grip and clutch values\n");
+    }
+    return g_data;
+}
+
+} // namespace lib4speed::physics

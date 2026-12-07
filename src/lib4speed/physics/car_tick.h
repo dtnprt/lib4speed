@@ -1,5 +1,5 @@
 /* lib4speed physics: one 32 Hz tick of an NFS III car (the force step), assembled from the physics modules.
- * Clean port and its helpers: wheel slip velocities from the body motion, the drive and brake forces per wheel,
+ * Clean port and its helpers : wheel slip velocities from the body motion, the drive and brake forces per wheel,
  * the tyre forces, the body acceleration and angular acceleration, the damping aids. The ground is an input of the tick (per wheel surface grip, ground contact), not part of it.
  * Checked against the original by orig/compare_tick.cpp. */
 #pragma once
@@ -33,8 +33,8 @@ struct CarParams {
     float driverSkill = 1;          // driver+0x54
     // race
     int playerCount = 1, gameMode = 0;
-    int flag6fd4a4 = 0;
-    uint8_t flags6fd4fc = 0;
+    int arcadeRace = 0;
+    uint8_t raceOptionFlags = 0;
     int tick = 0x400;
 };
 
@@ -66,7 +66,7 @@ struct CarState {
     int slideEvents = 0;                              // car+0x59c
     int clutchCounter = 0;                            // car+0x514
     int carState = 0;                                 // car+0x2e4
-    float gravityLocal[3] = {0, 0, 0};                // global: gravity in the car frame
+    float gravityLocal[3] = {0, 0, 0};                // global : gravity in the car frame
     // controls, gears and engine
     PedalGearState pedalGear;
     EngineState engine;
