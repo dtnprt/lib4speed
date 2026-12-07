@@ -27,6 +27,7 @@ private:
     struct Car { Nfs3Vehicle* vehicle; bool computer; uint32_t rec, perf, config, state; };
     uint32_t alloc(uint32_t bytes);
     void forceStep(size_t slot);
+    void hitReaction(size_t slot, int kind, float impulse, const Nfs3Vehicle* other, const float* normal);
     Car* byRecord(const uint8_t* rec);
 
     std::vector<uint8_t> m_mem;          // all records (references are offsets into it; 0 is no record)

@@ -377,8 +377,10 @@ void Nfs3Vehicle::carContacts(glm::vec3& originG)
         originG = a.pos;
         for (int k = 0; k < 3; ++k) { m_state.velocity[k] = a.vel[k]; m_state.angularVelocity[k] = a.angVel[k]; }
         if (r.a.tried) { m_lastImpulse = a.impulse; m_impact = std::max(m_impact, std::fabs(a.impulse)); }
+        if (r.a.hit) m_lastHitCar = e;
         if (r.a.strong) ++m_airCounter;
         e->absorbCarBody(b, r.b.tried, r.b.strong);
+        if (r.b.hit) e->m_lastHitCar = this;
     }
     for (physics::CarBody other : m_carContacts)
     {
@@ -458,6 +460,7 @@ void Nfs3Vehicle::objectContact(glm::vec3& originG)
         const bool hit = contactDeepest(originG, vel, n, point, 0.f, impulse);
         for (int k = 0; k < 3; ++k) m_state.velocity[k] = vel[k];
         if (hit) { m_impact = std::max(m_impact, 0.5f * std::fabs(impulse)); m_lastImpulse = impulse; }
+        if (hit && !m_human && m_hitReaction) m_hitReaction(0, impulse, nullptr, nullptr);   // computer cars (flag 2) back up when slow
         if (std::getenv("L4S_WALL_TRACE")) std::printf("OBJHIT %d object %d type %d radius %.2f at %.2f %.2f %.2f impulse %.3f\n", m_ticks, o.id, int(o.type), double(o.radius), double(o.pos.x), double(o.pos.y), double(o.pos.z), double(impulse));
     }
 }
@@ -509,6 +512,7 @@ bool Nfs3Vehicle::wallContact(glm::vec3& originG)
             for (int k = 0; k < 3; ++k) { m_state.velocity[k] = body.vel[k]; m_state.angularVelocity[k] = body.angVel[k]; }
             m_impact = std::max(m_impact, std::fabs(body.impulse));
             m_lastImpulse = body.impulse;
+            if (!m_human && m_hitReaction) m_hitReaction(1, body.impulse, nullptr, &wall.normal.x);   // computer cars back up from a wall ahead
             return true;
         }
     }
@@ -616,12 +620,12 @@ void Nfs3Vehicle::resetCheck(glm::vec3& originG, float nDotUp)
             m_resetTimer = 700;                                         // human car
         return;
     }
-    if (nDotUp < 0.1f) --m_resetTimer;
+    if (nDotUp < 0.1f || !m_human) --m_resetTimer;   // a computer car counts down on every tick
     if (offRoad) m_resetTimer -= 2;
     if (m_groundGap < 5.f && m_airCounter == 0 && nDotUp < 0.5f)
         for (int k = 0; k < 3; ++k) m_state.angularVelocity[k] -= m_state.angularVelocity[k] * 0.015625f;
     if (std::fabs(m_state.velocity[1]) + m_speedB8 < 1.f && m_airCounter == 0) m_resetTimer -= 8;
-    if (m_state.pedalGear.controls.throttleTarget > 200 && nDotUp < 0.1f) --m_resetTimer;
+    if (m_human && m_state.pedalGear.controls.throttleTarget > 200 && nDotUp < 0.1f) --m_resetTimer;
     if (m_resetTimer > 0)
         return;
     m_resetTimer = 0;
@@ -768,10 +772,16 @@ void Nfs3Vehicle::tick(const VehicleInput& in)
     // the physics frame car+0x190 (the branch for the human car, flag 4): the up row is the ground normal car+0x130, always; forward = right x n, right = n x forward. When the body is
     // turned far from the plane (n.up < 0.5 and |n.right| > 0.5) it starts from the body's forward row instead.
     // a reset by key comes after that: its frame is the copy of the new axes, not rebuilt from the plane in this tick
-    if (frameHasPlane && !resetNow)
+    const float frameUpDot = frameHasPlane ? physics::dotX(&frameNormal.x, m_axes + 3) : 0.f;
+    if (frameHasPlane && !resetNow && !m_human && frameUpDot > 0.9f)
+    {   // a computer car that stands upright: the body axes with the ground normal as the up row
+        for (int i = 0; i < 9; ++i) m_state.matrix[i] = m_axes[i];
+        for (int i = 0; i < 3; ++i) m_state.matrix[3 + i] = (&frameNormal.x)[i];
+    }
+    else if (frameHasPlane && !resetNow)
     {
         const float n[3] = {frameNormal.x, frameNormal.y, frameNormal.z};
-        const float upDot = physics::dotX(n, m_axes + 3);
+        const float upDot = frameUpDot;
         float right[3], fwd[3];
         if (upDot < 0.5f && std::fabs(physics::dotX(m_axes, n)) > 0.5f)
         {
@@ -818,7 +828,8 @@ void Nfs3Vehicle::tick(const VehicleInput& in)
             const float transposed[9] = {m_axes[0], m_axes[3], m_axes[6], m_axes[1], m_axes[4], m_axes[7], m_axes[2], m_axes[5], m_axes[8]};
             float vb[3], back[3];
             physics::rowTimes(v, transposed, vb);
-            if (fs > 0.f) vb[1] = vb[1] - m_params.stiffness * fs;
+            const float k = m_human ? m_params.stiffness : float(double(m_params.stiffness) * 2.0);   // doubled for computer cars
+            if (fs > 0.f) vb[1] = vb[1] - k * fs;
             physics::rowTimes(vb, m_axes, back);
             vg = glm::vec3(back[0], back[1], back[2]);
         }
@@ -878,7 +889,7 @@ void Nfs3Vehicle::tick(const VehicleInput& in)
         ++m_airCounter;   // the car is in the air (gap >= 0.6)
     else if (m_airCounter != 0 && m_quads && !m_quads->empty())
     {
-        settleDrive(vg);   // calls it for the player on a touching tick of the flight, before the landing handler
+        if (m_human) settleDrive(vg);   // calls it for the player (flag 4) on a touching tick of the flight, before the landing handler
         landing(originG, vg, nGame, nDotUp);
     }
     else
@@ -993,7 +1004,7 @@ void Nfs3Vehicle::tick(const VehicleInput& in)
     {
         if (m_underFlags & 0x40)
             objectContact(originG);
-        if ((m_underFlags & 0x80) && wallContact(originG))
+        if ((m_underFlags & 0x80) && wallContact(originG) && m_human)   // the human car (flag 4) only
             settleDrive(glm::vec3(m_state.velocity[0], m_state.velocity[1], m_state.velocity[2]));
         roadLimit(originG);
         carContacts(originG);   // the cars processed after this one
@@ -1006,14 +1017,19 @@ void Nfs3Vehicle::tick(const VehicleInput& in)
         const glm::vec3 R0(m_axes[0], m_axes[1], m_axes[2]), R1(m_axes[3], m_axes[4], m_axes[5]), R2(m_axes[6], m_axes[7], m_axes[8]);
         const glm::vec3 w(m_state.angularVelocity[0], m_state.angularVelocity[1], m_state.angularVelocity[2]);
         float lx = glm::dot(w, R0) * 0.15f, ly = glm::dot(w, R1), lz = glm::dot(w, R2) * 1.f;
-        lz = lz + 0.04f * m_state.force[0];
-        lx = lx - 0.00354f * m_state.force[2];
+        if (m_human)
+        {
+            lz = lz + 0.04f * m_state.force[0];
+            lx = lx - 0.00354f * m_state.force[2];
+        }
         m_state.localAngular[0] = lx; m_state.localAngular[1] = ly; m_state.localAngular[2] = lz;
         const glm::vec3 wn = R0 * lx + R1 * ly + R2 * lz;
         for (int k = 0; k < 3; ++k) m_state.angularVelocity[k] = wn[k];
     }
     if (m_cooldown > 0) --m_cooldown;   // after the collision task
     wheelQueries(originG);              // same task
+    if (m_lastImpulse != 0.f && m_lastHitCar && m_hitReaction) m_hitReaction(2, m_lastImpulse, m_lastHitCar, nullptr);   // for every car (no effect on a human one)
+    m_lastHitCar = nullptr;
     resetCheck(originG, glm::dot(glm::vec3(m_axes[3], m_axes[4], m_axes[5]), frameNormal));   // car+0x10c (previous plane)
     // position: the two 64 Hz steps (v / 64 each); the car origin is the state, m_pos the ground point under it
     for (int half = 0; half < 2; ++half)   // single precision: two additions of v / 64, not one of v / 32

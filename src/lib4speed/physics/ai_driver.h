@@ -36,7 +36,8 @@ struct AiRace
     std::vector<uint8_t*> chasers;             // cars that chase another (their car+0x624); empty in a plain race
     std::vector<uint8_t*> police;              // the police cars (entries may be null)
     bool raceOptionB = false;     // a race option: opponents a little slower, police reach halved (meaning not known yet)
-    int32_t* restartCounts = nullptr;          // per slot, stride 5: how often the brain restarted the car (at most 5); may be null
+    int32_t* restartCounts = nullptr;          // per slot, stride 5: [0] how often the brain restarted the car (at most 5), [1] hits before
+                                               // revenge, [2] its length (ticks), [3] a style value; [-1] a factor 0.94 (written only); may be null
     std::vector<uint8_t*> cars;   // all cars in the order of the original's car list (the player first)
     uint8_t* scratch = nullptr;   // the brain's work area of one car's tick (the original's globals, 0xf0 bytes)
     uint8_t* hazards = nullptr;   // 8 road hazards of 0x50 bytes (+0 active, +0x34 slice, +0x38 lane); may be null
@@ -90,6 +91,7 @@ struct AiRoad
     std::function<void(uint8_t*)> resetCar;          // puts a stuck car back on the road (the shared reset of the car tasks)
     std::function<void(uint8_t*)> tumble;            // the shared force step of a tipped / airborne car
     std::function<void(uint8_t*)> unported;          // the rare modes not ported yet (on rails, copying a car, finished); may be empty
+    std::function<void(uint8_t*, uint8_t*)> unportedPoliceHit;   // a police car hit a racer (not ported); may be empty
     std::function<void(uint8_t*)> unportedBrain;     // the brain's state 3 (set only by the player's own state task; not ported); may be empty
     std::function<bool(uint8_t*)> unportedGate;      // the brain's gate for traffic and police cars and for hidden cars (not ported); may be empty
     std::vector<uint8_t> speeds;  // the track's speeds file (speedsF.bin / speedsR.bin): planned speed (m/s) per two slices; empty: 64 everywhere
@@ -241,7 +243,12 @@ void finishedSpeed(const AiRoad& road, const AiCar& car);               // after
 void pullOverSpeed(const AiRoad& road, const AiCar& car);               // the driver waits: 11 m/s until at the road's edge
 void pullOverScore(const AiRoad& road, const AiCar& car);               // votes for the edge lane
 void restartBrain(const AiRoad& road, const AiCar& car);                // back to racing (state 1), with a reset if asked
-void brain(const AiRoad& road, const AiCar& car);                       // the opponent's input task: states 0..7 (car+0x6e0)
+void brain(const AiRoad& road, const AiCar& car);
+/* the race setup and the reactions to hits (run from the collision and the post collision tasks) */
+void initSlotTable(const AiRoad& road, const AiCar& car);              // the revenge values by the driver's pace (computer cars)
+void objectHitReaction(const AiRoad& road, const AiCar& car);           // slow and hit: back up
+void wallHitReaction(const AiRoad& road, const AiCar& car, const float* wallNormal);   // the same when the wall is ahead
+void carHitReaction(const AiRoad& road, const AiCar& car);              // car+0x16c hit this car: revenge of aggressive drivers, 0x65c                       // the opponent's input task: states 0..7 (car+0x6e0)
 
 /* the track position task (every car, every tick, before the AI): what the AI reads about where a car is */
 float halfWidthAcrossRoad(const AiCar& car);                            // the box's extent along the road's right axis (car+0x21c)

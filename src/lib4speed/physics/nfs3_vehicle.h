@@ -56,6 +56,10 @@ public:
     void setBeforeTick(std::function<void()> f) { m_beforeTick = std::move(f); }
     void aiTumble() { tumble(m_tickNormal, m_tickNDotUp); }   // the shared force step of a tipped car, with the plane of the running tick
     void requestReset() { m_userReset = true; }
+    /* the category of the car (car+0x200): a computer driven car (no flag 4) runs the other branches of the move task: doubled down force, the frame
+     * from the body axes when upright, no force coupling at take-off, its own reset timer; it reacts to hits (kind 0 object, 1 wall with its normal, 2 car) */
+    void setComputer(bool computer) { m_human = !computer; }
+    void setHitReaction(std::function<void(int kind, float impulse, const Nfs3Vehicle* other, const float* normal)> f) { m_hitReaction = std::move(f); }
 
     glm::mat4 matrix() const;                                 // car origin -> world (viewer coordinates, +x left, +y up, +z front), origin 0.65 above the ground
     void setRaceLaps(int laps) { m_raceLaps = laps; }   // 0 = drive without end
@@ -180,6 +184,9 @@ private:
     float m_wheelBase = 2.65f, m_frontShare = 0.5f;
     RoadSample m_sample;
     std::function<void()> m_forceStep, m_beforeTick;
+    std::function<void(int, float, const Nfs3Vehicle*, const float*)> m_hitReaction;
+    bool m_human = true;                    // car+0x200 flag 4
+    const Nfs3Vehicle* m_lastHitCar = nullptr;   // car+0x16c
     glm::vec3 m_tickNormal{0, 1, 0};
     float m_tickNDotUp = 1.f;
 };
