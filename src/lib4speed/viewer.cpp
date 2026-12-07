@@ -8,6 +8,7 @@
 #include "hud.h"
 #include "dashboard.h"
 #include "skid.h"
+#include "particles.h"
 #include "sound.h"
 #include "road.h"
 #include "scene.h"
@@ -455,6 +456,9 @@ int main(int argc, char* argv[])
     if (!SDL_getenv("L4S_NO_SOUND")) sound.init();
     SkidMarks skids;
     skids.reserve(scene);
+    Particles particles;   // dust, gravel, spray and tyre smoke like the original (L4S_PARTICLES=0: off, 1: half)
+    if (const char* pd = SDL_getenv("L4S_PARTICLES")) particles.detail = std::atoi(pd) == 0 ? 2 : std::atoi(pd) == 1 ? 1 : 0;
+    particles.reserve(scene);
     SDL_Window* window = SDL_CreateWindow("lib4speed", width, height, SDL_WINDOW_RESIZABLE | windowFlagsFor(backendName));
     if (!window || !backend->init(window, error) || !backend->uploadScene(scene, error))
     {
@@ -794,6 +798,19 @@ int main(int argc, char* argv[])
                     skids.feed(w, c, up, marking, std::min(0.6f, 0.18f + slide * 0.06f), 0.24f);
                 }
                 skids.upload(*backend);
+                {   // the particles the wheels threw during the ticks of this frame, from the wheel's contact point
+                    const glm::vec3 right = -glm::normalize(glm::vec3(placement[0]));   // the model's +x points left
+                    for (const auto& e : vehicle.takeParticleEmits())
+                    {
+                        if (SDL_getenv("L4S_PARTICLE_TRACE")) std::printf("EMIT tick %d wheel %d type %d speed %.1f\n", e.tick, e.wheel, e.type, double(e.speed));
+                        const bool front = e.wheel < 2, leftSide = e.wheel == 0 || e.wheel == 3;
+                        glm::vec3 at = vehicle.position();
+                        for (int w = 0; w < car.wheels && w < 4; ++w)
+                            if (car.wheelFront[w] == front && (car.wheelCentre[w][0] > 0.f) == leftSide)
+                                at = glm::vec3(placement * glm::vec4(car.wheelCentre[w][0], car.wheelCentre[w][1] - car.wheelRadius[w], car.wheelCentre[w][2], 1.f));
+                        particles.emitWheel(e.type, at, vehicle.velocity(), right, leftSide, e.speed, e.tick, vehicle.weather() != 0);
+                    }
+                }
                 {
                     SoundParams sp;
                     sp.rpm = vehicle.rpm(); sp.redline = soundRedline; sp.throttle = lastInput.throttle; sp.speed = vehicle.speed();
@@ -906,6 +923,8 @@ int main(int argc, char* argv[])
         const glm::mat4 view = glm::lookAt(pos, pos + forward, glm::vec3(0, 1, 0));
         std::memcpy(frame.view, glm::value_ptr(view), sizeof(frame.view));
         frame.cameraPos[0] = pos.x; frame.cameraPos[1] = pos.y; frame.cameraPos[2] = pos.z;
+        particles.step(dt);
+        particles.upload(*backend, pos, glm::vec3(view[0][0], view[1][0], view[2][0]), glm::vec3(view[0][1], view[1][1], view[2][1]), false);
         frame.fogEnd = frame.cullDistance;
         frame.fogStart = frame.cullDistance * 0.35f;
 

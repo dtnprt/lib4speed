@@ -29,6 +29,9 @@ struct OriginalData
         uint8_t rollSound;   // +0x20: the sound of rolling over it (4 gravel, 2 wet, 14 ...)
     };
     TyreSound tyreSound[3][16];
+    /* the particle types (14 records of 0x80 bytes: count, life, rate, speeds, drift, gravity, spin, drag, size, growth, colour and its fade,
+       blend flag, streak flag, draw distance); all zero without the game: no particles */
+    uint8_t particleTypes[14][0x80];
     std::vector<uint8_t> trafficModels[11];   // per track: the traffic car models (50.. = carmodel/traffic/0000..)
     bool fromGame = false;    // false: neutral values, nfs3.exe was not found or not recognised
 };

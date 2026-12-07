@@ -209,6 +209,22 @@ bool loadNfs3Scene(const std::string& trackDirectory, Scene& scene, std::string&
         for (const auto& [id, t] : track.trackTextureAssets)
             if (t.HasPixelData() || laneData.count(id))
                 { layerOf[id] = layers++; if (getenv("L4S_FSH_INFO")) fprintf(stderr, "layer %u = qfs %u (frd %ux%u)\n", layers - 1, id, t.width, t.height); }
+        /* the particle sprites (sfx.fsh SP01..SP13, at night SN01..SN13) get layers of their own */
+        std::vector<std::pair<uint32_t, const LibOpenNFS::Shared::FshTexture*>> sprites;
+        if (haveSfx)
+            for (int night = 0; night < 2; ++night)
+                for (int t = 1; t < 14; ++t)
+                {
+                    char name[8];
+                    std::snprintf(name, sizeof(name), night ? "SN%02d" : "SP%02d", t);
+                    if (const auto* tex = sfx.GetTexture(std::string(name)))
+                    {
+                        scene.particleLayer[night][t] = layers;
+                        scene.particleUv[night][t][0] = float(std::min<uint32_t>(tex->Width(), maxW)) / float(maxW);
+                        scene.particleUv[night][t][1] = float(std::min<uint32_t>(tex->Height(), maxH)) / float(maxH);
+                        sprites.push_back({layers++, tex});
+                    }
+                }
         scene.texWidth = maxW; scene.texHeight = maxH; scene.texLayers = layers;
         scene.texels.assign(size_t(maxW) * maxH * 4 * layers, 255);
         /* the FRD texture blocks sometimes disagree with the FSH about the size (7x7 against 8x8): the pixel data has the FSH size */
@@ -285,6 +301,17 @@ bool loadNfs3Scene(const std::string& trackDirectory, Scene& scene, std::string&
             }
         }
 
+        for (const auto& [layerIndex, tex] : sprites)
+        {
+            const std::vector<uint8_t> rgba = tex->ToRGBA();
+            const uint32_t sw = tex->Width(), sh = tex->Height();
+            uint8_t* layer = scene.texels.data() + size_t(layerIndex) * maxW * maxH * 4;
+            std::fill(layer, layer + size_t(maxW) * maxH * 4, uint8_t(0));
+            for (uint32_t y = 0; y < std::min(sh, maxH); ++y)
+                for (uint32_t x = 0; x < std::min(sw, maxW); ++x)
+                    if ((size_t(y) * sw + x) * 4 + 3 < rgba.size())
+                        std::copy_n(rgba.data() + (size_t(y) * sw + x) * 4, 4, layer + (size_t(y) * maxW + x) * 4);
+        }
         for (const LibOpenNFS::TrackVRoad& r : track.virtualRoad)   // the virtual road as ground and boundary for the cars
         {
             RoadPointData d;

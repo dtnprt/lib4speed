@@ -40,7 +40,8 @@ public:
     void setEarlierCars(std::vector<Nfs3Vehicle*> cars) { m_earlier = std::move(cars); }
     physics::CarBody carBody(const glm::vec3& origin) const;
     void absorbCarBody(const physics::CarBody& b, bool tried, bool strong);
-    void setWeather(int w) { m_weather = w; }   // the road condition: 0 dry, 1 wet (the original's when the race has weather)
+    void setWeather(int w) { m_weather = w; }
+    int weather() const { return m_weather; }   // the road condition: 0 dry, 1 wet (the original's when the race has weather)
     void parityTick(int steer, int thr, int brk, int btn = 0);
     /* test harness: for every tick of a memory dump of the original (lockstep.h) load its complete car state, run one tick and compare with the original's next one */
     void lockstep(const std::string& dumpFile, int from, int to);
@@ -90,6 +91,10 @@ public:
        (car+0x990.., 0 = silent) and the strength 0..10 */
     struct TyreSound { int sound = 0; float strength = 0.f; };
     TyreSound tyreSound(int axle) const { return m_tyreSound[axle & 1]; }
+    /* particles the wheels threw since the last call (tyre smoke: the surface's own; each a call):
+       wheel 0..3 (0 front left, 1 front right, 2 rear right, 3 rear left), particle type, tick, the speed car+0xb8 then */
+    struct ParticleEmit { int wheel, type, tick; float speed; };
+    std::vector<ParticleEmit> takeParticleEmits() { std::vector<ParticleEmit> e; e.swap(m_emits); return e; }
     float slideFront() const { return m_state.slideFront; }
     float slideRear() const { return m_state.slideRear; }
     bool airborne() const { return m_world.airborne != 0; }
@@ -181,6 +186,7 @@ private:
     uint8_t m_underFlags = 0xc0;   // car+0x188: the flag byte of the road polygon under the car; 0x40: test the fixed objects, 0x80: test the walls
     int m_underType = -1;   // type of the polygon under the car origin (car+0x18c)
     TyreSound m_tyreSound[2];
+    std::vector<ParticleEmit> m_emits;
     int m_wheelType[4] = {-1, -1, -1, -1};   // surface type under each wheel from the queries (-1: none yet, the car's own type counts)
     uint16_t m_airCounter = 0;             // car+0x164: 0 = on the ground, counts the ticks in the air
     float m_axes[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};   // car+0xc0: the integrated body orientation (state)
