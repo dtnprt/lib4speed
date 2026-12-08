@@ -297,26 +297,20 @@ void Nfs4AiRace::addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer
 }
 
 void Nfs4AiRace::placeOnGrid()
-{
+{   /* as measured in the original (run 122, HILLS, 8 racers): slot k on slice n - 1 - 3 (count - 1 - k), the player (slot 0) at the
+       back; even slots left, odd right of the centre by half the lane width + 0.5 m (lanes 4.0 m: 2.5, 4.5 m: 2.75); on the slice's
+       centre along the road, facing the slice's forward vector */
     const int n = m_w.sliceCount, count = int(m_cars.size());
     if (n < 4 * count) return;
     for (int k = 0; k < count; ++k)
-    {   // grid position g: 0 at the front; the computer cars in slot order, the player last
-        const int g = k == 0 ? count - 1 : k - 1;
-        const int slice = ((m_w.reverse ? 1 + 2 * g : -1 - 2 * g) % n + n) % n;   // a row every 2 slices (9 m on COUNTRY), behind slice 0
+    {
+        const int back = 3 * (count - 1 - k);
+        const int slice = m_w.reverse ? back % n : (n - 1 - back % n);
         const float* sl = reinterpret_cast<const float*>(m_slices.data() + size_t(slice) * 0x54);
         const glm::vec3 centre(sl[0], sl[1], sl[2]), up(sl[3], sl[4], sl[5]);
-        glm::vec3 fwd(sl[6], sl[7], sl[8]), right(sl[9], sl[10], sl[11]);
-        right = glm::normalize(right);
-        if (m_w.reverse) { fwd = -fwd; right = -right; }   // and the edges swap sides
-        const float* edge = m_w.reverse ? sl + 13 : sl + 12;   // [0] left, [1] right of the driving direction
-        (void)edge;
-        // the columns: the middle of the first lane each side of the centre (at least 2.2 m out), inside the edges
-        const float wl = std::max(sl[14] * 0.5f, 2.2f), wr = std::max(sl[15] * 0.5f, 2.2f);
-        float x = (g & 1) ? wr : -wl;
-        const float halfWidth = 1.2f;
-        x = std::min(x, sl[13] - halfWidth);
-        x = std::max(x, halfWidth - sl[12]);
+        glm::vec3 fwd(sl[6], sl[7], sl[8]), right = glm::normalize(glm::vec3(sl[9], sl[10], sl[11]));
+        float x = (k & 1) ? sl[15] * 0.5f + 0.5f : -(sl[14] * 0.5f + 0.5f);
+        if (m_w.reverse) { fwd = -fwd; x = -x; }   // reverse: not measured
         m_cars[size_t(k)].vehicle->placeGame(centre + right * x, glm::normalize(fwd), glm::normalize(up));
         m_cars[size_t(k)].slice = -1;
     }
@@ -406,18 +400,33 @@ void Nfs4AiRace::trackPosition(Car& c)
 }
 
 void Nfs4AiRace::rankCars()
-{
-    const int n = m_w.sliceCount;
+{   /* as in the original's records (runs 121 / 122): car+0xf4 the progress in slices (laps * n + slice, 0 on the grid before the
+       line), car+0x2a4 the rank (1 leads), car+0x1f4 the place counted from the back (count - rank) */
+    const int n = m_w.sliceCount, count = int(m_cars.size());
     std::vector<std::pair<int, size_t>> order;
     for (size_t k = 0; k < m_cars.size(); ++k)
     {
         Car& c = m_cars[k];
-        const int progress = c.lap * n + (m_w.reverse ? n - c.slice : c.slice);
-        rec(c.rec).i(0xf4) = progress;
-        order.push_back({progress, k});
+        const int progress = std::max(0, c.lap * n + (m_w.reverse ? (n - c.slice) % n : c.slice));
+        Nfs4Rec r = rec(c.rec);
+        r.i(0xf4) = progress;
+        if (c.lap >= m_laps && r.i(0x2ac) != 3 && r.i(0x2ac) != 4)
+        {   // finished : race state 3, the tick, car+0x46f; the brain goes to state 4 (roll out, stop)
+            r.i(0x2ac) = 3;
+            r.i(0x220) = m_tick;
+            r.b(0x46f) = 1;
+            c.finishedAt = m_tick;
+        }
+        order.push_back({c.finishedAt > 0 ? (1 << 30) - c.finishedAt : progress, k});   // finished racers first, in their order
     }
     std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    for (size_t i = 0; i < order.size(); ++i) rec(m_cars[order[i].second].rec).i(0x2a4) = int(i) + 1;
+    for (size_t i = 0; i < order.size(); ++i)
+    {
+        Nfs4Rec r = rec(m_cars[order[i].second].rec);
+        r.i(0x2a4) = int(i) + 1;
+        r.i(0x1f4) = count - 1 - int(i);
+    }
+    m_w.leader = m_cars[order.front().second].rec;
 }
 
 void Nfs4AiRace::tick()
@@ -428,12 +437,17 @@ void Nfs4AiRace::tick()
     for (Car& c : m_cars) { writeRecord(c); trackPosition(c); }
     rankCars();
     for (Car& c : m_cars)
-        if (c.computer && !nfs4AiRacerTask(m_w, rec(c.rec)))
+    {
+        if (!c.computer) continue;
+        m_w.resetAhead = 0;
+        if (nfs4AiRacerTask(m_w, rec(c.rec))) continue;
+        if (m_w.resetAhead > 0) { resetCar(c, m_w.resetAhead); continue; }
         {   // a state the port does not have yet (turn round, pull over, wait, restart, reset): back to racing
             static int told = 0;
             if (told++ < 10) std::fprintf(stderr, "Nfs4AiRace: car %d brain state %d not ported, back to state 1\n", rec(c.rec).i(0), rec(c.rec).i(0x688));
             rec(c.rec).i(0x688) = 1;
         }
+    }
     if (std::getenv("L4S_AI_TRACE") && m_tick % 64 == 0)
     {
         std::printf("nfs4ai t %d", m_tick);
@@ -449,13 +463,57 @@ void Nfs4AiRace::tick()
     }
 }
 
+void Nfs4AiRace::resetCar(Car& c, int ahead)
+{   /* car_user_reset : the slice ahead slices on in the race direction; put the car on a lane of it that is
+       free; standing. Here: the lane middles of the slice by their distance from the car's lateral position, the first with no other
+       car within 8 m (not the original's search order) */
+    Nfs4Rec r = rec(c.rec);
+    const int n = m_w.sliceCount;
+    const int from = c.slice < 0 ? 0 : c.slice;
+    const int slice = ((from + (m_w.reverse ? -ahead : ahead)) % n + n) % n;
+    if (!m_w.reverse && slice < from) ++c.lap;
+    if (m_w.reverse && slice > from) ++c.lap;
+    const float* sl = reinterpret_cast<const float*>(m_slices.data() + size_t(slice) * 0x54);
+    int32_t lanesL, lanesR; std::memcpy(&lanesL, m_slices.data() + size_t(slice) * 0x54 + 0x44, 4); std::memcpy(&lanesR, m_slices.data() + size_t(slice) * 0x54 + 0x48, 4);
+    const glm::vec3 centre(sl[0], sl[1], sl[2]), up(sl[3], sl[4], sl[5]), right = glm::normalize(glm::vec3(sl[9], sl[10], sl[11]));
+    glm::vec3 fwd(sl[6], sl[7], sl[8]);
+    if (m_w.reverse) fwd = -fwd;
+    std::vector<float> lanes;
+    for (int lane = 6 - lanesL; lane <= lanesR + 7; ++lane) lanes.push_back(laneLateral(m_w, lane, slice, std::max(r.f(0x90), 1.0f) + 0.3f));
+    if (lanes.empty()) lanes.push_back(0.f);
+    const float now = r.lateralPosition();
+    std::stable_sort(lanes.begin(), lanes.end(), [now](float a, float b) { return std::fabs(a - now) < std::fabs(b - now); });
+    float x = lanes.front();
+    for (float cand : lanes)
+    {
+        const glm::vec3 at = centre + right * cand;
+        bool free = true;
+        for (const Car& o : m_cars)
+        {
+            if (&o == &c) continue;
+            const float* p = rec(o.rec).position();
+            if (glm::length(glm::vec3(p[0], p[1], p[2]) - at) < 8.f) { free = false; break; }
+        }
+        if (free) { x = cand; break; }
+    }
+    c.vehicle->placeGame(centre + right * x, glm::normalize(fwd), glm::normalize(up));
+    c.slice = slice;
+    writeRecord(c);
+    trackPosition(c);
+    r.i(0x6b8) = r.i(0xf4);   // the watchdog sees progress from here
+    if (std::getenv("L4S_AI_TRACE")) std::printf("nfs4ai reset car %d to slice %d lateral %.2f\n", r.i(0), slice, double(x));
+}
+
 void Nfs4AiRace::forceStep(size_t slot)
 {
     Car& c = m_cars[slot];
     writeRecord(c);   // after this tick's move task
     trackPosition(c);
     Nfs4Rec r = rec(c.rec);
-    if (!nfs4AiStep(m_w, r))
+    m_w.resetAhead = 0;
+    const bool stepped = nfs4AiStep(m_w, r);
+    if (!stepped && m_w.resetAhead > 0) { resetCar(c, m_w.resetAhead); return; }
+    if (!stepped)
         for (uint32_t o : {0x14u, 0x58u}) std::memset(r.r + o, 0, 12);   // a police / special mode (not ported): no motion
     uint8_t t[kNfs3Record] = {};
     c.vehicle->writeAiRecord(t);

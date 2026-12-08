@@ -118,7 +118,8 @@ struct Nfs4AiWorld
     const uint8_t* props = nullptr;        // records of 0x444: +0x20 mass, +0xf8 slice, +0x1a0 lateral
     int propCount = 0;
     uint32_t* hornFree = nullptr;          // free list of horn events
-    uint8_t* hornLists = nullptr;          // per car slot 24 bytes, the head of its horn event list first // race options that shrink the "human near" range (x0.9, x0.6)
+    uint8_t* hornLists = nullptr;
+    mutable int resetAhead = 0;            // set when a port returns false because the original resets the car here: car_user_reset(car, resetAhead) // per car slot 24 bytes, the head of its horn event list first // race options that shrink the "human near" range (x0.9, x0.6)
     Nfs4Rec rec(uint32_t address) const { return Nfs4Rec{mem + address}; }
     int32_t& brainI(uint32_t off) const { return *reinterpret_cast<int32_t*>(brain + off); }
     float& brainF(uint32_t off) const { return *reinterpret_cast<float*>(brain + off); }
@@ -227,7 +228,8 @@ void nfs4AiCollectLaneVotes(const Nfs4AiWorld& w, Nfs4Rec car);                /
 bool nfs4AiBrainRate(const Nfs4AiWorld& w, Nfs4Rec car);                       // thinks every 4th tick unless car+0x5a8 bit 1
 void nfs4AiHornQueue(const Nfs4AiWorld& w, Nfs4Rec car);                       // plays the due horn event: car+0x456
 int nfs4AiBrainGate(const Nfs4AiWorld& w, Nfs4Rec car);                        // 1: think, 0: not, -1: traffic spawning (not ported)
-bool nfs4AiRacerTask(const Nfs4AiWorld& w, Nfs4Rec car);                       // the racer's brain, states 0 and 1; false: not ported
+void nfs4AiFinishedSpeed(const Nfs4AiWorld& w, Nfs4Rec car);                   // a finished car: 11 m/s to 20 slices past the line, then 0
+bool nfs4AiRacerTask(const Nfs4AiWorld& w, Nfs4Rec car);                       // the racer's brain, states 0, 1, 4; false: not ported
 bool nfs4AiHeadingError(const Nfs4AiWorld& w, Nfs4Rec car);                   // heading, target direction, their difference
 
 /* one motion step of a computer driven car; false: a part not ported yet would run (the caller lets the original run) */

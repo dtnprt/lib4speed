@@ -25,7 +25,7 @@ public:
     bool init(const std::string& trackFolder, bool reverse, int skill, std::string& error);
     /* slot 0 is the human player; driver: index into the game's driver table (style, pace) */
     void addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, int driver);
-    void placeOnGrid();            // two columns, a row every 2 slices behind the line; slot 0 (the player) at the back
+    void placeOnGrid();            // the original's grid (measured): a car every 3 slices before the line, alternating sides, the player at the back
     void setRaceStarted(bool started);
     void setLaps(int laps) { m_laps = laps; }
     int rank(size_t slot) const;   // 1 = leading; 0 = not ranked
@@ -34,13 +34,14 @@ public:
     bool tablesFromGame() const { return m_fromGame; }
 
 private:
-    struct Car { Nfs3Vehicle* vehicle; bool computer; uint32_t rec, perf, driver, wait; int slice = -1, lap = 0, grid = 0; };
+    struct Car { Nfs3Vehicle* vehicle; bool computer; uint32_t rec, perf, driver, wait; int slice = -1, lap = 0, grid = 0, finishedAt = 0; };
     uint32_t alloc(uint32_t bytes);
     Nfs4Rec rec(uint32_t a) { return Nfs4Rec{m_mem.data() + a}; }
     void writeRecord(Car& c);      // the vehicle's state -> the car record
     void trackPosition(Car& c);    // for one car
     void rankCars();
     void forceStep(size_t slot);
+    void resetCar(Car& c, int ahead);   // car_user_reset : ahead slices on, on a free lane, standing
     bool loadExeTables(const std::string& exePath);
     void initGlobals();            // tuning, lane widths, speed scale, side rule, max planned speed
 

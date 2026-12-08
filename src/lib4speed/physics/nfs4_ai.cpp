@@ -365,14 +365,14 @@ bool nfs4AiSteeringTarget(const Nfs4AiWorld& w, Nfs4Rec car, float out[3])
         if (blockedTicks > 1000)
         {
             blockedTicks = 0;
-            if (!(car.aiFlags() & 1)) return false;   // the original resets the car (car_user_reset, not ported)
+            if (!(car.aiFlags() & 1)) { w.resetAhead = 6; return false; }   // the original resets the car (car_user_reset, not ported)
         }
         return true;
     }
     blockedTicks = 0;
     int32_t& slowTicks = car.i(0x5e4);
     if (double(car.trackSpeed()) > 10.0) slowTicks = 0;
-    else if (slowTicks > 8) return false;            // reset (not ported)
+    else if (slowTicks > 8) { slowTicks = 0; w.resetAhead = 6; return false; }   // the original resets the car (not ported), then clears car+0x5e4
     else if (slowTicks > 4 && !onRoad(w, car.slice(), car.lane())) { targetSliceCentre(w, car, out); return true; }
     targetOnRacingLine(w, car, out);
     return true;
@@ -1130,7 +1130,9 @@ bool nfs4AiStuckWatchdog(const Nfs4AiWorld& w, Nfs4Rec car)
         return true;
     }
     if (car.i(0x6b4) + 0x280 >= w.tick) return true;
-    return false;   // stuck for 10 s: the original stamps car+0x6b4 and resets the car (car_user_reset)
+    car.i(0x6b4) = w.tick;
+    w.resetAhead = 1;
+    return false;   // stuck for 10 s: the original resets the car (car_user_reset(car, 1))
 }
 
 void nfs4AiHumansAround(const Nfs4AiWorld& w, Nfs4Rec car)
@@ -1874,11 +1876,26 @@ int nfs4AiBrainGate(const Nfs4AiWorld& w, Nfs4Rec car)
     return 1;   // the despawn check is false without car+0x5a8 bit 2
 }
 
+void nfs4AiFinishedSpeed(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const int s = car.slice();
+    const bool past = w.reverseRaw != 0 ? w.sliceCount - 20 > s : s > 20;
+    const float lo = float(double(car.f(0x818)) - double(car.f(0x90)));
+    const float hi = float(double(car.f(0x818)) + double(car.f(0x90)));
+    // the original compares the sides x 65536 (fixed point) with the road's edges in metres
+    const float leftEdge = float(-(double(lanesLeft(w, s)) * double(sliceF(w, s, 0x38))));
+    const float rightEdge = float(double(lanesRight(w, s)) * double(sliceF(w, s, 0x3c)));
+    const double a = std::nearbyint(double(lo) * double(65536.0f)), b = std::nearbyint(double(hi) * double(65536.0f));
+    const bool outside = a < double(leftEdge) || a > double(rightEdge) || b < double(leftEdge) || b > double(rightEdge);
+    car.f(0x804) = outside || past ? 0.0f : 11.0f;
+    if (w.reverseRaw != 0) car.b(0x807) ^= 0x80;
+}
+
 bool nfs4AiRacerTask(const Nfs4AiWorld& w, Nfs4Rec car)
 {
     if (w.gameType == 3) return false;   // pursuit lane votes : not ported
     const uint32_t s0 = car.u(0x688);
-    if (s0 > 1) return false;
+    if (s0 > 1 && s0 != 4) return false;   // states 2, 3, 5, 6, 7: not ported
     const int gate = nfs4AiBrainGate(w, car);
     if (gate < 0) return false;
     if (gate == 0) return true;
@@ -1886,6 +1903,15 @@ bool nfs4AiRacerTask(const Nfs4AiWorld& w, Nfs4Rec car)
     car.i(0x5ec) = 0;
     nfs4AiMarkHumanNear(w, car);
     nfs4AiTurnedAround(car, w.reverse);
+    if (s0 == 4)
+    {   // finished (car+0x2ac 3 / 4): roll out past the line, then stop
+        nfs4AiFinishedSpeed(w, car);
+        nfs4AiPrepareBrainScratch(w, car);
+        nfs4AiPickLane(w, car);
+        nfs4AiLaneTarget(w, car);
+        car.i(0x6b4) = w.tick;
+        return true;
+    }
     if (s0 == 0)
     {
         car.f(0x6b0) = float((double(w.rec(car.u(0x474)).f(0x180)) + -67.0545) * 0.045774224105044226);
