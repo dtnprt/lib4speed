@@ -110,7 +110,7 @@ struct Nfs4AiWorld
     const float* surfaceSpeed = nullptr;   // [grip index][surface] speed factor
     bool noPassingStart = false;
     uint32_t startFollowTarget = 0;        // the car followed in the start phase
-    int lapCount = 0;                      // the race's laps
+    int aiCount = 0;                       // the AI driven racers (list aiCars); the race opening scales with it
     int blockMode = 0;                     // who the AI blocks: 0 all when in the front half, 1 humans always, 2 humans only
     int racers = 0;
     const uint32_t* hazards = nullptr;     // records with +4 active, +8 position, +0xf8 slice
@@ -131,7 +131,7 @@ struct Nfs4AiWorld
     const uint32_t* watched = nullptr;     // the cars traffic spawns around (humans and racers with car flag 4), count watchedCount
     int watchedCount = 0;
     int humanSlots = 0;                    // the human players' second count
-    const uint32_t* aiCars = nullptr;      // the AI driven racers, count lapCount
+    const uint32_t* aiCars = nullptr;      // the AI driven racers, count aiCount
     int32_t* parkedCount = nullptr;        // traffic cars parked
     int maxActiveTraffic = 0;
     int parkTicksRange = 0;                // a parked car waits 1..this brain calls

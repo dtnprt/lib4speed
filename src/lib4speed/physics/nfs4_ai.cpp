@@ -1294,8 +1294,8 @@ void nfs4AiDesiredSpeed(const Nfs4AiWorld& w, Nfs4Rec car)
 bool nfs4AiRaceOpening(const Nfs4AiWorld& w, Nfs4Rec car, int margin)
 {
     int limit = 0x208;
-    if (w.lapCount < 5) limit = 0x104;
-    if (w.lapCount < 2) limit = 0x41;
+    if (w.aiCount < 5) limit = 0x104;
+    if (w.aiCount < 2) limit = 0x41;
     if (w.reverse) limit -= 0x21;
     return !(18 * car.i(0x1f4) + car.i(0xf4) > limit + margin);
 }
@@ -2617,7 +2617,7 @@ void nfs4AiTrafficSpawn(const Nfs4AiWorld& w, Nfs4Rec car)
     else if (w.humanSlots != 0)
     {   // one watched car: the last AI racer that has not finished
         car.u(0x67c) = w.watched[0];
-        for (int k = 0; k < w.lapCount; ++k)
+        for (int k = 0; k < w.aiCount; ++k)
         {
             const Nfs4Rec a = w.rec(w.aiCars[k]);
             if ((a.b(0x1f8) & 1) && (a.i(0x2ac) == 3 || a.i(0x2ac) == 4)) continue;

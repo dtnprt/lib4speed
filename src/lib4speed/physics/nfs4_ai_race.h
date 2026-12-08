@@ -24,7 +24,14 @@ public:
     /* trackFolder: DATA/TRACKS/<name> of NFS4 (TR.FRD, SPDFA.BIN); skill 0..2 (the game's) */
     bool init(const std::string& trackFolder, bool reverse, int skill, std::string& error);
     /* slot 0 is the human player; driver: index into the game's driver table (style, pace) */
-    void addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, int driver);
+    /* trafficModel > 0: a traffic car of that model (50..64, driver record +0x14); it starts parked (car+0x5a8 bit 2) and the
+       brain gate brings it onto the road near the racers */
+    void addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, int driver, int trafficModel = 0);
+    struct TrafficModel { int id; std::string folder; };   // the folder under DATA/CARS/TRAFFIC
+    /* the original's pick : the track's list of nfs4.exe, the least used entries from the shuffle table at
+       raceSeed + slot; empty when nfs4.exe is not found */
+    static std::vector<TrafficModel> trafficModels(const std::string& trackFolder, int32_t raceSeed, int firstSlot, int count);
+    void setConditions(bool night, bool weather);   // before addCar: the parked time of traffic grows
     void placeOnGrid();            // the original's grid (measured): a car every 3 slices before the line, alternating sides, the player at the back
     void setRaceStarted(bool started);
     void setLaps(int laps) { m_laps = laps; }
@@ -35,7 +42,9 @@ public:
     bool tablesFromGame() const { return m_fromGame; }
 
 private:
-    struct Car { Nfs3Vehicle* vehicle; bool computer; uint32_t rec, perf, driver, wait; int slice = -1, lap = 0, grid = 0, finishedAt = 0; };
+    struct Car { Nfs3Vehicle* vehicle; bool computer; uint32_t rec, perf, driver, wait; int slice = -1, lap = 0, grid = 0, finishedAt = 0; bool traffic = false, placed = false; };
+    static void placeCallback(const Nfs4AiWorld& w, Nfs4Rec car, int slice, const float offset[3], int reversed);
+    Car* carOf(Nfs4Rec r);
     uint32_t alloc(uint32_t bytes);
     Nfs4Rec rec(uint32_t a) { return Nfs4Rec{m_mem.data() + a}; }
     void writeRecord(Car& c);      // the vehicle's state -> the car record
@@ -60,7 +69,12 @@ private:
     std::string m_hornPatterns[8];
     bool m_fromGame = false;
     uint32_t m_random = 0x1234, m_randomMul = 0x297d, m_randomLast = 0;
-    std::vector<uint32_t> m_carList, m_humanList;
+    std::vector<uint32_t> m_carList, m_humanList, m_racerList, m_aiList, m_trafficList;
+    int32_t m_parked = 0;
+    float m_laneJitter[4] = {-0.6f, -0.2f, 0.3f, 1.2f};
+    float m_parkOffset[3] = {0.f, 100.f, 0.f};          // parked 100 m above slice 0
+    float m_spawnOffset[3] = {0.f, 0.f, 0.f};           // (its third value: not known here)
+    bool m_night = false, m_weather = false;
     int m_tick = 0x200;
     int m_laps = 2;
     int m_skill = 1;

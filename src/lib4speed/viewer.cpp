@@ -303,6 +303,7 @@ int main(int argc, char* argv[])
     int weather = 0;
     int32_t raceSeed = 0;
     int trafficCars = 0;   // scene.cars after the opponents
+    std::vector<int> nfs4TrafficIds;   // NFS4: the model ids of the traffic cars (the last trafficCars of scene.cars)
     std::string carDirForSound;
     float soundRedline = 6000.f;
     bool manual = false;
@@ -408,7 +409,15 @@ int main(int argc, char* argv[])
         }
         const std::string folder = std::filesystem::path(trackDir).filename().string();
         const int trackNo = folder.size() > 3 ? int(std::strtol(folder.c_str() + 3, nullptr, 16)) : 0;
-        if (traffic && opponents > 0 && opponents < 7 && !SDL_getenv("L4S_STANDIN") && trackNo >= 0 && trackNo < 11)
+        if (traffic && nfs4 && nfs4Car && opponents < 7 && !SDL_getenv("L4S_STANDIN"))
+        {   // NFS4: the free places of the 8 fill with traffic models of the track's list
+            for (const auto& m : physics::Nfs4AiRace::trafficModels(trackDir, raceSeed, 1 + opponents, 7 - opponents))
+            {
+                if (addNfs3Car(scene, (nfs4Cars / "TRAFFIC" / m.folder).string(), carPos, scene.startForward, scene.startUp, error)) { ++trafficCars; nfs4TrafficIds.push_back(m.id); }
+                else std::fprintf(stderr, "traffic load failed (%s): %s\n", m.folder.c_str(), error.c_str());
+            }
+        }
+        else if (traffic && opponents > 0 && opponents < 7 && !SDL_getenv("L4S_STANDIN") && trackNo >= 0 && trackNo < 11)
         {   // the traffic cars of the track's list : the least used ones from a start of the shuffle table
             const std::vector<uint8_t>& list = physics::originalData().trafficModels[trackNo];
             const int want = 7 - opponents;
@@ -580,7 +589,7 @@ int main(int argc, char* argv[])
             trackQuads.setObjects(scene.trackObjects);
             vehicle.setTrackQuads(&trackQuads);
             std::vector<Nfs3Vehicle*> earlier{&vehicle};
-            if (opponents > 0 && !SDL_getenv("L4S_STANDIN"))
+            if ((opponents > 0 || (nfs4 && trafficCars > 0)) && !SDL_getenv("L4S_STANDIN"))
             {
                 std::string aiError;
                 const std::string folder = std::filesystem::path(trackDir).filename().string();
@@ -588,7 +597,7 @@ int main(int argc, char* argv[])
                 if (nfs4)
                 {
                     useNfs4Ai = nfs4Ai.init(trackDir, false, 1, aiError);
-                    if (useNfs4Ai) { nfs4Ai.setLaps(maxLaps); nfs4Ai.addCar(&vehicle, spec, false, 0); }
+                    if (useNfs4Ai) { nfs4Ai.setLaps(maxLaps); nfs4Ai.setConditions(false, weather != 0); nfs4Ai.addCar(&vehicle, spec, false, 0); }
                 }
                 else useAi = aiWorld.init(trackDir, trackNumber, false, aiError);
                 if (!useAi && !useNfs4Ai) std::fprintf(stderr, "AI not available (%s): stand-in opponents\n", aiError.c_str());
@@ -608,7 +617,11 @@ int main(int argc, char* argv[])
                 ov->setWeather(getenv("L4S_WEATHER") ? std::atoi(getenv("L4S_WEATHER")) : weather < 0 ? trackWeatherType(trackDir) : weather);
                 ov->setEarlierCars(earlier);
                 earlier.push_back(ov.get());
-                if (useNfs4Ai) nfs4Ai.addCar(ov.get(), os, true, int(i));
+                if (useNfs4Ai)
+                {
+                    const int t = int(i) - (int(scene.cars.size()) - trafficCars);   // index among the traffic cars
+                    nfs4Ai.addCar(ov.get(), os, true, int(i), t >= 0 && size_t(t) < nfs4TrafficIds.size() ? nfs4TrafficIds[size_t(t)] : 0);
+                }
                 if (useAi)
                 {
                     static const std::vector<int> drivers = [raceSeed] {   // the game's pick from its race seed (L4S_RACE_SEED=1233 gives 5 1 4 6 0 3 2)
@@ -1064,7 +1077,9 @@ int main(int argc, char* argv[])
         }
         if (!shotFile.empty() && shotRequested && frames == shotFrame)
         {
-            return savePng(*backend, shotFile) ? 0 : 1;
+            const bool saved = savePng(*backend, shotFile);
+            sound.shutdown();
+            return saved ? 0 : 1;
         }
         if (shotsTaken == -1)
         {
@@ -1087,6 +1102,7 @@ int main(int argc, char* argv[])
             SDL_SetWindowTitle(window, title);
         }
     }
+    sound.shutdown();   // the audio thread first: it reads state that is destroyed before the engine object (exit 139 after --shot)
     backend->shutdown();
     SDL_DestroyWindow(window);
     SDL_Quit();
