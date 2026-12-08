@@ -211,7 +211,7 @@ float stepEngine(const EngineData& d, const EngineInput& in, EngineState& s)
         if (slipping)
         {
             s.clutchSlip = 1;
-            const int rate = target >= 2000 ? originalData().clutchSlipRate[s.gear] : 200;
+            const int rate = target >= 2000 ? (d.ownClutchSlipRate ? d.clutchSlipRate[s.gear] : originalData().clutchSlipRate[s.gear]) : d.clutchSlipLowRate;
             s.rpm -= std::min(slipRpm, rate);
         }
         else if (diff < 0)
@@ -249,9 +249,9 @@ float stepEngine(const EngineData& d, const EngineInput& in, EngineState& s)
         else
         {
             if (slipRpm > 0xc8)
-                s.rpm -= 0xc8;
+                s.rpm -= d.rpmFollowStep;
             else if (slipRpm < -300)
-                s.rpm += 0xc8;
+                s.rpm += d.rpmFollowStep;
             else
                 s.rpm = std::max(wheelRpm, idle);
             s.rpm = std::max(std::min(s.rpm, target), idle);

@@ -314,7 +314,7 @@ void stepCar(const CarParams& p, const CarWorld& w, CarState& c)
     // body rotation
     {
         float t = ((wheel[0].forceX + wheel[1].forceX) * 0.5f) - ((wheel[3].forceX + wheel[2].forceX) * 0.5f);
-        t = ((p.massA * p.massB) * kDt) * t;
+        t = (((p.massA * p.massB) * p.yawTorqueScale) * kDt) * t;   // * 1 is exact: NFS3 unchanged
         const float v[3] = {0.f, t, 0.f};
         mul3(c.matrix, v, c.angularAcceleration);
     }

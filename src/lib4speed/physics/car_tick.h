@@ -29,6 +29,7 @@ struct CarParams {
     float yawFactor = 0;            // perf+0x258
     bool absOn = false;             // perf+0x1d4
     float massA = 0, massB = 0;     // car+0xb0, car+0x100 (their product scales the yaw torques)
+    float yawTorqueScale = 1;       // NFS4 multiplies the body yaw torque by 4 (car_physics_tick), NFS3 by 1
     float driverGrip = 1;           // driver+0x58
     float driverSkill = 1;          // driver+0x54
     // race

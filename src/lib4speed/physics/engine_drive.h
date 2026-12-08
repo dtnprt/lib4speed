@@ -18,6 +18,10 @@ struct EngineData {
     std::array<float, 41> torqueCurve{};    // carp.txt "torque curve": Nm per 256 rpm (NFS3, 41 points) or per 500 rpm (NFS4, 21 points)
     float torqueRpmScale = 0.00390625f;     // rpm -> curve index: NFS3 1/256, NFS4 0.002 (perf+0x118)
     float torqueMaxIndex = 40.0f;           // last curve index: NFS3 40, NFS4 20
+    bool ownClutchSlipRate = false;         // false: the game table (originalData().clutchSlipRate, NFS3); true: clutchSlipRate below (NFS4)
+    std::array<int, 8> clutchSlipRate{};    // rpm drop per tick while the clutch slips, per gear (target rpm >= 2000)
+    int clutchSlipLowRate = 200;            // the same below 2000 rpm target: NFS3 200, NFS4 125
+    int rpmFollowStep = 0xc8;               // rpm step towards the wheel rpm while accelerating with a gap > 200 / < -300: NFS3 200, NFS4 40
     std::array<float, 8> rpmPerSpeed{};     // "velocity to rpm ratio": engine rpm per m/s in each gear (negative in reverse)
     std::array<int, 8> shiftBlipUp{};       // "shift blip in rpm" (integers)
     std::array<int, 8> shiftBlipBrake{};    // "brake blip in rpm" (integers)
