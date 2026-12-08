@@ -1,6 +1,7 @@
 #include "scene.h"
 
 #include <NFS3/NFS3Loader.h>
+#include <NFS4/PC/NFS4Loader.h>
 #include <NFS3/FRD/FrdFile.h>
 #include <Shared/FSH/FshArchive.h>
 
@@ -153,11 +154,13 @@ void addEntity(Scene& scene, const LibOpenNFS::TrackEntity& e, const glm::vec3& 
 
 } // namespace
 
-bool loadNfs3Scene(const std::string& trackDirectory, Scene& scene, std::string& error)
+namespace {
+
+bool loadScene(const std::string& trackDirectory, Scene& scene, std::string& error, bool nfs4)
 {
     try
     {
-        const LibOpenNFS::Track track = LibOpenNFS::NFS3::Loader::LoadTrack(trackDirectory);
+        const LibOpenNFS::Track track = nfs4 ? LibOpenNFS::NFS4::Loader::LoadTrack(trackDirectory) : LibOpenNFS::NFS3::Loader::LoadTrack(trackDirectory);
         scene = Scene{};
         scene.models.push_back({1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1});   // model 0 = identity
         scene.name = track.name;
@@ -229,7 +232,7 @@ bool loadNfs3Scene(const std::string& trackDirectory, Scene& scene, std::string&
         scene.texels.assign(size_t(maxW) * maxH * 4 * layers, 255);
         /* the FRD texture blocks sometimes disagree with the FSH about the size (7x7 against 8x8): the pixel data has the FSH size */
         LibOpenNFS::Shared::FshArchive trackFsh;
-        const bool haveTrackFsh = trackFsh.Load(track.texturePath);
+        const bool haveTrackFsh = trackFsh.Load(track.texturePath, nfs4);   // NFS4: without the mirrored doubles, as the loader counts the ids
         g_additiveLayers.clear();
         for (const auto& [id, t] : track.trackTextureAssets)
         {
@@ -355,6 +358,7 @@ bool loadNfs3Scene(const std::string& trackDirectory, Scene& scene, std::string&
             if (hf) ceilings.assign(std::istreambuf_iterator<char>(hf), std::istreambuf_iterator<char>());
         }
         std::FILE* polyDump = getenv("L4S_POLY_DUMP") ? std::fopen(getenv("L4S_POLY_DUMP"), "w") : nullptr;
+        if (!nfs4)   // (NFS4's FRD has another layout: no quads, slices or objects from it yet)
         {
             std::error_code ec;
             for (const auto& entry : std::filesystem::directory_iterator(trackDirectory, ec))
@@ -579,6 +583,40 @@ bool loadNfs3Scene(const std::string& trackDirectory, Scene& scene, std::string&
         error = e.what();
         return false;
     }
+}
+
+} // namespace
+
+bool loadNfs3Scene(const std::string& trackDirectory, Scene& scene, std::string& error) { return loadScene(trackDirectory, scene, error, false); }
+
+bool isNfs4TrackDirectory(const std::string& trackDirectory)
+{
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(trackDirectory, ec))
+    {
+        std::string name = entry.path().filename().string();
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        if (name == "tr.frd") return true;
+    }
+    return false;
+}
+
+bool loadNfs4Scene(const std::string& trackDirectory, Scene& scene, std::string& error)
+{
+    /* NFS4 keeps its files in capitals (TR.FRD, TR0.QFS), LibOpenNFS asks for them in lower case: a folder of lower case links */
+    std::error_code ec;
+    const std::filesystem::path src = std::filesystem::absolute(trackDirectory, ec);
+    const std::filesystem::path dst = std::filesystem::temp_directory_path(ec) / "lib4speed-nfs4" / src.filename();
+    std::filesystem::create_directories(dst, ec);
+    for (const auto& entry : std::filesystem::directory_iterator(src, ec))
+    {
+        std::string name = entry.path().filename().string();
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        const std::filesystem::path link = dst / name;
+        std::error_code e2;
+        if (!std::filesystem::exists(std::filesystem::symlink_status(link, e2))) std::filesystem::create_symlink(entry.path(), link, e2);
+    }
+    return loadScene(dst.string(), scene, error, true);
 }
 
 namespace {

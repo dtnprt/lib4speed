@@ -351,7 +351,20 @@ int main(int argc, char* argv[])
     // the values of the original that live in nfs3.exe (surface grip, clutch): from the game folder three levels above the track
     if (!physics::loadOriginalData(std::filesystem::path(trackDir) / "../../.."))
         (void)physics::originalData();   // falls back to $L4S_NFS3_DIR and the usual folders, warns when nothing is found
-    if (!loadNfs3Scene(trackDir, scene, error))
+    const bool nfs4 = isNfs4TrackDirectory(trackDir);
+    const bool sceneLoaded = nfs4 ? loadNfs4Scene(trackDir, scene, error) : loadNfs3Scene(trackDir, scene, error);
+    if (sceneLoaded && SDL_getenv("L4S_TEX_DUMP"))
+    {   // debug: all texture layers side by side (16 per row) as one PNG
+        const int cols = 16, rows = int((scene.texLayers + cols - 1) / cols), w = int(scene.texWidth), h = int(scene.texHeight);
+        std::vector<uint8_t> atlas(size_t(cols) * w * rows * h * 4, 0);
+        for (uint32_t l = 0; l < scene.texLayers; ++l)
+            for (int y = 0; y < h; ++y)
+                std::memcpy(&atlas[((size_t(l / cols) * h + y) * cols * w + size_t(l % cols) * w) * 4], &scene.texels[(size_t(l) * w * h + size_t(y) * w) * 4], size_t(w) * 4);
+        SDL_Surface* sf = SDL_CreateSurfaceFrom(cols * w, rows * h, SDL_PIXELFORMAT_RGBA32, atlas.data(), cols * w * 4);
+        SDL_Log("texture dump %s: %s", SDL_getenv("L4S_TEX_DUMP"), sf && SDL_SavePNG(sf, SDL_getenv("L4S_TEX_DUMP")) ? "ok" : SDL_GetError());
+        SDL_DestroySurface(sf);
+    }
+    if (!sceneLoaded)
     {
         std::fprintf(stderr, "track load failed: %s\n", error.c_str());
         return 1;

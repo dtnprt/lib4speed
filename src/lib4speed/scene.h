@@ -133,5 +133,8 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
 
 /* loads gamedata/tracks/trkNNN (NFS III). Returns false and fills `error` on failure. */
 bool loadNfs3Scene(const std::string& trackDirectory, Scene& scene, std::string& error);
+/* NFS4 (High Stakes) track folder (DATA/TRACKS/<name>, TR.FRD): geometry, textures and the virtual road; no slices, objects yet */
+bool loadNfs4Scene(const std::string& trackDirectory, Scene& scene, std::string& error);
+bool isNfs4TrackDirectory(const std::string& trackDirectory);
 
 } // namespace lib4speed
