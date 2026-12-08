@@ -107,6 +107,13 @@ bool Nfs4AiRace::loadExeTables(const std::string& exePath)
     if (!names || std::memcmp(names, "Hills\0Germany", 14) != 0) return false;
     auto ints = [&](uint32_t a, size_t n, std::vector<int32_t>& out) { const uint8_t* p = at(a, 4 * n); if (!p) return false; out.resize(n); std::memcpy(out.data(), p, 4 * n); return true; };
     auto floats = [&](uint32_t a, size_t n, std::vector<float>& out) { const uint8_t* p = at(a, 4 * n); if (!p) return false; out.resize(n); std::memcpy(out.data(), p, 4 * n); return true; };
+    static const uint32_t patterns[8] = {0x591257, 0x59125d, 0x591263, 0x591267, 0x591269, 0x59126d, 0x59126f, 0x591273};   // honk sequences
+    for (int k = 0; k < 8; ++k)
+    {
+        const uint8_t* p = at(patterns[k], 8);
+        if (!p) return false;
+        m_hornPatterns[size_t(k)] = std::string(reinterpret_cast<const char*>(p), strnlen(reinterpret_cast<const char*>(p), 8));
+    }
     return ints(0x5abc88, 8 * 32, m_styles) && floats(0x5ac580, 4 * 8, m_catchUp) && floats(0x5bfce0, 3 * 16, m_surfaceSpeed) && floats(0x5c0880, 3 * 16, m_surfaceGrip);
 }
 
@@ -143,9 +150,13 @@ bool Nfs4AiRace::init(const std::string& trackFolder, bool reverse, int skill, s
     // the shared records and globals
     w.brain = m_mem.data() + alloc(0x140);
     w.humanLists = m_mem.data() + alloc(0x50);
+    // the horn records (24 bytes per slot, the event list head at +0x14) and a pool of 32 events (time, kind, next) as the free list
     const uint32_t horn = alloc(24 * kMaxCars + 4);
-    w.hornLists = m_mem.data() + horn;
+    w.hornLists = m_mem.data() + horn + 0x14;
     w.hornFree = reinterpret_cast<uint32_t*>(m_mem.data() + horn + 24 * kMaxCars);
+    const uint32_t pool = alloc(32 * 12);
+    for (uint32_t k = 0; k < 32; ++k) rec(pool + 12 * k).u(8) = k + 1 < 32 ? pool + 12 * (k + 1) : 0;
+    *w.hornFree = pool;
     const uint32_t block = alloc(0x110);   // step globals and the tuning
     uint8_t* b = m_mem.data() + block;
     w.g.dt = reinterpret_cast<float*>(b + 0x00);
@@ -180,6 +191,7 @@ bool Nfs4AiRace::init(const std::string& trackFolder, bool reverse, int skill, s
         m_surfaceSpeed.assign(3 * 16, 1.f);
         m_surfaceGrip.assign(3 * 16, 1.f);
     }
+    for (int k = 0; k < 8; ++k) w.hornPatterns[k] = m_hornPatterns[size_t(k)].empty() ? nullptr : m_hornPatterns[size_t(k)].c_str();
     w.driverStyles = m_styles.data();
     w.styleMin = 0; w.styleMax = 2;
     w.catchUp = m_catchUp.data() + 4 * 3;   // difficulty row 3 (of a single race)
@@ -282,6 +294,7 @@ void Nfs4AiRace::addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer
     r.u(0x5a8) = 0x10000;
     r.u(0x5b4) = c.wait;
     r.f(0x81c) = 1.f;
+    nfs4AiHornInitSlot(m_w, r);
     m_cars.push_back(c);
     m_carList.push_back(c.rec);
     if (!computer) m_humanList.push_back(c.rec);

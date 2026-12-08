@@ -57,6 +57,7 @@ private:
     std::vector<float> m_catchUp;       // rows of 4 per difficulty
     std::vector<float> m_surfaceSpeed;  // [grip index][surface]
     std::vector<float> m_surfaceGrip;
+    std::string m_hornPatterns[8];
     bool m_fromGame = false;
     uint32_t m_random = 0x1234, m_randomMul = 0x297d, m_randomLast = 0;
     std::vector<uint32_t> m_carList, m_humanList;

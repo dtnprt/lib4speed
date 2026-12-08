@@ -1272,7 +1272,7 @@ void nfs4AiDesiredSpeed(const Nfs4AiWorld& w, Nfs4Rec car)
     if (car.b(0x5a9) & 2) car.b(0x807) ^= 0x80;
 }
 
-bool nfs4AiNearFinish(const Nfs4AiWorld& w, Nfs4Rec car, int margin)
+bool nfs4AiRaceOpening(const Nfs4AiWorld& w, Nfs4Rec car, int margin)
 {
     int limit = 0x208;
     if (w.lapCount < 5) limit = 0x104;
@@ -1298,6 +1298,96 @@ void nfs4AiPassTimer(Nfs4Rec car, int tick)
     else if (m == 2) car.i(0x5f4) = 1;
 }
 
+/* the per car horn record: 24 bytes per slot, the list head at +0x14 (hornLists points at the first head) */
+static int32_t& hornSlotI(const Nfs4AiWorld& w, Nfs4Rec car, int off) { return *reinterpret_cast<int32_t*>(w.hornLists + 24 * car.i(0x1e8) - 0x14 + off); }
+
+void nfs4AiHornInitSlot(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    hornSlotI(w, car, 0x14) = 0;
+    if (car.b(0x1f8) & 4) return;   // a human
+    hornSlotI(w, car, 0) = 0x3f70a3d7;   // 0.94f
+    hornSlotI(w, car, 4) = 0;
+    int limit = 60, timer = 0x60, third = 3;
+    switch (w.driverStyles[8 * w.rec(car.u(0x218)).i(0x6c) + 2])
+    {
+    case 0: limit = 0x6e; timer = 0x40; third = 5; break;
+    case 1: limit = 0x64; timer = 0x60; third = 4; break;
+    case 3: limit = 0x14; timer = 0x80; third = 1; break;
+    case 4: limit = 0xf; timer = 0x80; third = 1; break;
+    case 5: limit = 0xa; timer = 0xc0; third = 1; break;
+    default: break;   // 2 and others
+    }
+    hornSlotI(w, car, 8) = limit;
+    hornSlotI(w, car, 0xc) = timer;
+    if (w.skill == 2) --third;
+    hornSlotI(w, car, 0x10) = third;
+}
+
+static uint32_t hornAllocEvents(const Nfs4AiWorld& w, int count)   // count linked events off the free list, 0 if too few
+{
+    const uint32_t head = *w.hornFree;
+    uint32_t last = head;
+    for (int k = count; k > 1; --k)
+    {
+        last = w.rec(last).u(8);
+        if (last == 0) return 0;
+    }
+    *w.hornFree = w.rec(last).u(8);
+    w.rec(last).u(8) = 0;
+    return head;
+}
+
+void nfs4AiHonk(const Nfs4AiWorld& w, Nfs4Rec car, const char* pattern)
+{
+    if (!pattern || !w.hornFree) return;
+    int32_t t = w.tick;
+    uint32_t prev = 0;
+    bool free = true;
+    for (uint32_t e = uint32_t(hornSlotI(w, car, 0x14)); e != 0 && free; e = w.rec(e).u(8))
+    {
+        prev = e;
+        if (w.rec(e).i(4) == 1 || w.rec(e).i(4) == 2) free = false;   // a honk is pending
+    }
+    if (!free) return;
+    const int len = int(std::strlen(pattern));
+    if (len == 0) return;
+    const uint32_t list = hornAllocEvents(w, len);
+    if (list == 0) return;
+    car.b(0x456) = 1;
+    uint32_t e = list;
+    for (int i = 0; i < len; ++i)
+    {
+        Nfs4Rec ev = w.rec(e);
+        ev.i(4) = (i & 1) ? 1 : 2;   // horn on / off
+        t += (int(static_cast<uint8_t>(pattern[i])) - 0x40) * 5;
+        ev.i(0) = t;
+        e = ev.u(8);
+    }
+    if (prev != 0) w.rec(prev).u(8) = list;
+    else hornSlotI(w, car, 0x14) = int32_t(list);
+}
+
+void nfs4AiLetHumanPass(const Nfs4AiWorld& w, Nfs4Rec car, Nfs4Rec human)
+{
+    if (w.noPassingStart || car.i(0x690) > 0) return;
+    if (!(human.b(0x1f8) & 4) || !(car.b(0x1f8) & 8) || (human.b(0x1f8) & 0x20)) return;
+    if (nfs4AiRaceOpening(w, car, 100)) return;
+    car.i(0x690) = 0;
+    const uint32_t h = uint32_t(human.r - w.mem);
+    if (car.u(0x5b0) != h) { car.u(0x5b0) = h; car.i(0x694) = 0; }
+    ++car.i(0x694);
+    if (car.i(0x694) > hornSlotI(w, car, 8)) { car.i(0x690) = hornSlotI(w, car, 0xc); car.i(0x694) = 0; }
+}
+
+static uint32_t nfs4AiRandom2(const Nfs4AiWorld& w)   // the game's generator: a value 0..3 (x * 20 >> 16 of its middle bits)
+{
+    const uint32_t prod = *w.randomState * *w.randomMultiplier;
+    *w.randomLast = prod;
+    *w.randomState = prod & 0xffff;
+    const uint32_t x = (prod & 0xffff00) >> 8;
+    return (((x * 5) << 2) >> 16) & 3;
+}
+
 bool nfs4AiPassing(const Nfs4AiWorld& w, Nfs4Rec car)
 {
     if (!w.noPassingStart && w.gameType == 0 && w.tick > 0x480 && w.tick < 0x4c0)
@@ -1314,22 +1404,21 @@ bool nfs4AiPassing(const Nfs4AiWorld& w, Nfs4Rec car)
     nfs4AiPassTimer(car, w.tick);
     const uint32_t ahead = uint32_t(w.brainI(kAhead + 4));
     if (ahead != 0 && w.brainI(kAheadDist + 4) <= 1
-        && std::fabs(double(car.f(0x804))) > double(car.trackSpeed()) + 8.9406 && !nfs4AiNearFinish(w, car, 0))
+        && std::fabs(double(car.f(0x804))) > double(car.trackSpeed()) + 8.9406 && !nfs4AiRaceOpening(w, car, 0))
     {
         if (!(car.b(0x5a8) & 8)) nfs4AiStartPass(car, w.tick);
         if (!(w.rec(ahead).b(0x1f8) & 4) || (w.tick & 0xc0)) return true;
-        return false;   // honks at the car ahead (sound events on the game's heap): the original
+        nfs4AiHonk(w, car, w.hornPatterns[nfs4AiRandom2(w)]);   // at the human ahead
+        return true;
     }
     const uint32_t behind = uint32_t(w.brainI(kBehind + 4));
     if (behind == 0 || w.brainI(kBehindDist + 4) < -2) return true;
     const Nfs4Rec b = w.rec(behind);
     if (!(b.b(0x1f8) & 1) || b.b(0x456) == 0 || (w.tick & 0xc0)) return true;
-    const uint32_t prod = *w.randomState * *w.randomMultiplier;
-    const uint32_t x = (prod & 0xffff00) >> 8;
-    const uint32_t idx = uint32_t(w.driverStyles[8 * w.rec(car.u(0x218)).i(0x6c) + 2]) + ((((x * 5) << 2) >> 16) & 3) - 5;
-    if (idx <= 3) return false;   // honks back at the human behind and maybe lets him pass : the original
-    *w.randomLast = prod;
-    *w.randomState = prod & 0xffff;
+    const uint32_t idx = uint32_t(w.driverStyles[8 * w.rec(car.u(0x218)).i(0x6c) + 2]) + nfs4AiRandom2(w) - 5;
+    if (idx > 3) return true;
+    nfs4AiHonk(w, car, w.hornPatterns[4 + idx]);   // honks back at the human behind and maybe lets him pass
+    nfs4AiLetHumanPass(w, car, b);
     return true;
 }
 
@@ -1460,7 +1549,7 @@ bool nfs4AiHardRoadAhead(const Nfs4AiWorld& w, Nfs4Rec car)
 
 void nfs4AiSpeedLaneVotes(const Nfs4AiWorld& w, Nfs4Rec car)
 {
-    if (nfs4AiHardRoadAhead(w, car) || nfs4AiNearFinish(w, car, 0) || nfs4AiAggression(w, car) > 2) return;
+    if (nfs4AiHardRoadAhead(w, car) || nfs4AiRaceOpening(w, car, 0) || nfs4AiAggression(w, car) > 2) return;
     const int reach = roundInt(double(car.f(0x824)) * 0.16666666666666666);
     for (int k = 0; k < 3; ++k)
     {
@@ -1514,7 +1603,7 @@ void nfs4AiRacingLaneVotes(const Nfs4AiWorld& w, Nfs4Rec car)
 void nfs4AiBlockVotes(const Nfs4AiWorld& w, Nfs4Rec car)
 {
     if (nfs4AiHardRoadAhead(w, car)) return;
-    if (nfs4AiAggression(w, car) <= 2 || nfs4AiNearFinish(w, car, 0)) return;
+    if (nfs4AiAggression(w, car) <= 2 || nfs4AiRaceOpening(w, car, 0)) return;
     const int half = (w.racers - (w.racers >> 31)) >> 1;
     for (int k = 0; k < 3; ++k)
     {
@@ -1544,7 +1633,7 @@ void nfs4AiOffLineSlowdown(const Nfs4AiWorld& w, Nfs4Rec car)
 void nfs4AiSlowCarAhead(const Nfs4AiWorld& w, Nfs4Rec car)
 {
     car.i(0x5ec) = 0;
-    if (!(car.f(0x824) < 10.0f) || nfs4AiNearFinish(w, car, 0)) return;
+    if (!(car.f(0x824) < 10.0f) || nfs4AiRaceOpening(w, car, 0)) return;
     for (int k = 0; k < 3; ++k)
     {
         const uint32_t a = uint32_t(w.brainI(kAhead + 4 * k));
@@ -1562,7 +1651,7 @@ void nfs4AiRacingLineFree(const Nfs4AiWorld& w, Nfs4Rec car)
     int32_t sum = 0;
     for (uint32_t base : {0xc8u, 0xf8u, 0x80u, 0xb0u, 0xd4u})
         sum += w.brainI(base) + w.brainI(base + 4) + w.brainI(base + 8);
-    if (w.blockMode == 0 || nfs4AiNearFinish(w, car, 0) || (car.b(0x5a9) & 2) || sum != 0) return;
+    if (w.blockMode == 0 || nfs4AiRaceOpening(w, car, 0) || (car.b(0x5a9) & 2) || sum != 0) return;
     const float r = racingLineAt(w, mine);
     if (nfs4TrackLaneAt(w, mine, r) != w.brainI(0x68)) return;
     const float x = car.f(0x818);
@@ -1927,7 +2016,7 @@ bool nfs4AiRacerTask(const Nfs4AiWorld& w, Nfs4Rec car)
     if (car.i(0x834) == 0)
     {
         nfs4AiHumansAround(w, car);
-        if (!nfs4AiPassing(w, car)) return false;   // honking: not ported
+        nfs4AiPassing(w, car);
         nfs4AiDesiredSpeed(w, car);
         nfs4AiPullOverStop(car);
         nfs4AiFollowAhead(w, car);

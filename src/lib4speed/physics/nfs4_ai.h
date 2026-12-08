@@ -119,6 +119,7 @@ struct Nfs4AiWorld
     int propCount = 0;
     uint32_t* hornFree = nullptr;          // free list of horn events
     uint8_t* hornLists = nullptr;
+    const char* hornPatterns[8] = {};      // the honk sequences (..): 4 at a car ahead, 4 at a human behind; letters - '@' = 5 tick steps
     mutable int resetAhead = 0;            // set when a port returns false because the original resets the car here: car_user_reset(car, resetAhead) // per car slot 24 bytes, the head of its horn event list first // race options that shrink the "human near" range (x0.9, x0.6)
     Nfs4Rec rec(uint32_t address) const { return Nfs4Rec{mem + address}; }
     int32_t& brainI(uint32_t off) const { return *reinterpret_cast<int32_t*>(brain + off); }
@@ -197,10 +198,10 @@ float nfs4AiCatchUpFactor(const Nfs4AiWorld& w, Nfs4Rec car);                  /
 float nfs4AiTrackFactor(const Nfs4AiWorld& w);
 float nfs4AiSurfaceSpeedFactor(const Nfs4AiWorld& w, Nfs4Rec car);
 void nfs4AiDesiredSpeed(const Nfs4AiWorld& w, Nfs4Rec car);                    // car+0x804 and the speed factor car+0x81c
-bool nfs4AiNearFinish(const Nfs4AiWorld& w, Nfs4Rec car, int margin);         // within the last slices of the race
+bool nfs4AiRaceOpening(const Nfs4AiWorld& w, Nfs4Rec car, int margin);         // still in the opening: 18 x place from the back + progress <= 65 / 260 / 520 slices (by laps) + margin
 void nfs4AiStartPass(Nfs4Rec car, int tick);
 void nfs4AiPassTimer(Nfs4Rec car, int tick);
-bool nfs4AiPassing(const Nfs4AiWorld& w, Nfs4Rec car);                         // pass the car ahead; false: the original honks (not ported)
+bool nfs4AiPassing(const Nfs4AiWorld& w, Nfs4Rec car);                         // pass the car ahead, honk at humans (always true)
 void nfs4AiFollowAhead(const Nfs4AiWorld& w, Nfs4Rec car);                    // slow down behind the car ahead
 void nfs4AiNeighbourLaneVotes(const Nfs4AiWorld& w, Nfs4Rec car);              // lane votes against cars ahead / behind
 void nfs4AiStartFollowCheck(const Nfs4AiWorld& w, Nfs4Rec car);                // car+0x5a9 bit 0x40
@@ -229,6 +230,9 @@ bool nfs4AiBrainRate(const Nfs4AiWorld& w, Nfs4Rec car);                       /
 void nfs4AiHornQueue(const Nfs4AiWorld& w, Nfs4Rec car);                       // plays the due horn event: car+0x456
 int nfs4AiBrainGate(const Nfs4AiWorld& w, Nfs4Rec car);                        // 1: think, 0: not, -1: traffic spawning (not ported)
 void nfs4AiFinishedSpeed(const Nfs4AiWorld& w, Nfs4Rec car);                   // a finished car: 11 m/s to 20 slices past the line, then 0
+void nfs4AiHornInitSlot(const Nfs4AiWorld& w, Nfs4Rec car);                    // the car's horn record: empty list, let-pass limit / timer by aggression
+void nfs4AiHonk(const Nfs4AiWorld& w, Nfs4Rec car, const char* pattern);        // queue a honk sequence unless one is pending
+void nfs4AiLetHumanPass(const Nfs4AiWorld& w, Nfs4Rec car, Nfs4Rec human);     // after enough honks by the human behind: no passing for a while
 bool nfs4AiRacerTask(const Nfs4AiWorld& w, Nfs4Rec car);                       // the racer's brain, states 0, 1, 4; false: not ported
 bool nfs4AiHeadingError(const Nfs4AiWorld& w, Nfs4Rec car);                   // heading, target direction, their difference
 
