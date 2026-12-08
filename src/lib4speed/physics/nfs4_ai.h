@@ -24,7 +24,9 @@ struct Nfs4Rec
 
     // car record fields of the AI (NFS3 offsets in brackets)
     int32_t& slice() const { return i(0xf8); }               // the road slice the car is on
+    float* position() const { return v(0x8); }
     float* velocity() const { return v(0x14); }
+    float* roadRight() const { return v(0xa4); }             // the across row of the road basis under the car (0x124)
     float* axes() const { return v(0x34); }                  // body axes, rows right, up, forward
     float* angularVelocity() const { return v(0x58); }
     float* localForce() const { return v(0x428); }           // local acceleration the AI asks for (0x4e0)
@@ -40,6 +42,9 @@ struct Nfs4Rec
     int32_t& backing() const { return i(0x834); }            // 1: the car backs up (0x7d4)
     uint8_t& aiFlags() const { return b(0x5a8); }            // 0x04 no motion, 0x40 backing is timed, 0x80 special mode (0x620)
     uint32_t perfAddress() const { return u(0x474); }        // the performance block (0x528)
+    uint32_t followed() const { return u(0x5b0); }           // the car this one follows (0x624)
+    int32_t& lane() const { return i(0x5c4); }               // the lane the car keeps, 0..13 (0x638)
+    float* target() const { return v(0x80c); }              // the steering target relative to the car
 };
 
 /* the AI step's shared values (globals of the original, one set for all cars) */
@@ -50,6 +55,8 @@ struct Nfs4AiStepGlobals
     float* headingError = nullptr;    // heading minus target direction (turns)
     float* damping = nullptr;         // velocity factor per substep (0: none)
     float* accel = nullptr;           // 3 floats: an extra acceleration in the frame at car+0xa4 (the modes' road frame)
+    float* heading = nullptr;         // the car's heading (turns, 0..1)
+    float* targetDirection = nullptr; // direction to the target (turns, 0..1)
 };
 
 /* what the motion step reads and writes outside the car record */
@@ -62,10 +69,41 @@ struct Nfs4AiWorld
     int sliceCount = 0;
     int trackId = 0;                  // the track number (per track section speeds)
     const float* racingLine = nullptr;   // per slice: the lateral offset of the racing line; null: the centre (0)
+    const uint8_t* racingLanes = nullptr; // per slice: the racing lane in the high nibble; null: lane 7 everywhere
+    bool reverse = false;             // the race runs the track backwards
     const float* surfaceGrip = nullptr;  // [grip index car+0x1d8][surface car+0xe0], rows of 3
     Nfs4AiStepGlobals g;
+    const float* tuning = nullptr;    // the AI dynamics tuning block (58 floats, set at start up; offsets Nfs4AiTune)
+    int gameMode = 0;                 // 0 / 2: body damage slows the AI
+    int skill = 0;                    // opponents: 0 slower (x0.9 acceleration late in the race), 1 (x0.95), 2 normal
+    int raceOptionBoost = 0;          // a race option: 2 gives the AI x1.05 acceleration late in the race (meaning not known yet)
+    uint32_t pursuitTarget = 0;       // the car the police chase (record address)
+    uint32_t* randomState = nullptr;  // the game's small random generator: state (16 bit), multiplier, last product
+    const uint32_t* randomMultiplier = nullptr;
+    uint32_t* randomLast = nullptr;
+    const int32_t* driverStyles = nullptr;   // per driver: style value, stride 8 ints
+    int styleMin = 0, styleMax = 0;   // the style values are clamped to this range
     Nfs4Rec rec(uint32_t address) const { return Nfs4Rec{mem + address}; }
 };
+
+/* offsets into the tuning block (floats; the values the original sets at start up in brackets) */
+namespace Nfs4AiTune {
+enum : uint32_t {
+    // the fast mode (on the racing line above 13.4 m/s)
+    fastLatGain = 0x04, fastLatMax = 0x08, fastLatAccMax = 0x0c, fastLatAccGain = 0x10, fastYawGain = 0x14,   // 5, 32, 38, 4, 2.5
+    fastYawMax = 0x18, fastYawAccMax = 0x1c, fastYawAccGain = 0x20, fastLowSpeed = 0x24,                       // 0.8, 0.8, 5, 22.35
+    fastLatPerSpeed = 0x28, fastYawPerSpeed = 0x2c,                                                             // 0.129, 0.012
+    // the slow mode (manoeuvring, backing up)
+    slowLatMax = 0x60, slowLatAccMax = 0x64, slowLatAccGain = 0x68, slowYawGain = 0x6c, slowYawMax = 0x70,     // 16, 38, 3, 2.5, 1.6
+    slowYawAccMax = 0x74, slowYawAccGain = 0x78, slowLatPerSpeed = 0x80, slowYawPerSpeed = 0x84,               // 0.8, 10, 0.01, 0.02
+    // the slip mode
+    slipLatMax = 0x8c, slipLatAccMax = 0x90, slipLatAccGain = 0x94, slipYawGain = 0x98, slipYawMax = 0x9c,     // 32, 40, 6, 3, 3
+    slipYawAccMax = 0xa0, slipYawAccGain = 0xa4, slipLatPerSpeed = 0xac, slipYawPerSpeed = 0xb0,               // 1, 10, 0.2, 0.04
+    // the normal mode
+    normLatMax = 0xb8, normLatAccMax = 0xbc, normLatAccGain = 0xc0, normYawGain = 0xc4, normYawMax = 0xc8,     // 32, 10, 5, 3, 3
+    normYawAccMax = 0xcc, normYawAccGain = 0xd0, normLatPerSpeed = 0xd8, normYawPerSpeed = 0xdc,               // 0.2, 1, 0.2, 0.04
+};
+}
 
 /* the parts, named after what they do (the original's functions in brackets) */
 float nfs4AiSectionSpeed(const Nfs4AiWorld& w, int slice);                      // speed the AI expects on this part of the track
@@ -75,6 +113,27 @@ void nfs4AiApproachLateralTarget(const Nfs4AiWorld& w, Nfs4Rec car, float rate);
 void nfs4AiSetBacking(const Nfs4AiWorld& w, Nfs4Rec car, int mode, int ticks);  // 0 start backing (for ticks), 1 stop, 2 toggle
 void nfs4AiBackingTimeout(const Nfs4AiWorld& w, Nfs4Rec car);                   // stops backing up when its time is over
 void nfs4AiIntegrate(const Nfs4AiWorld& w, Nfs4Rec car);                        // accelerations into velocities
+
+int nfs4AiSliceDelta(const Nfs4AiWorld& w, int a, int b);                     // a - b wrapped to half the road
+float nfs4AiSliceDirectionDot(const Nfs4AiWorld& w, int a, int b);            // forward x, z of two slices
+int nfs4AiLookaheadSlice(const Nfs4AiWorld& w, Nfs4Rec car, float k, int lo, int hi);   // round(track speed * k / 6) slices ahead
+int nfs4AiRacingLineSlice(const Nfs4AiWorld& w, Nfs4Rec car);                 // the slice the car aims at
+bool nfs4AiLaneBlocked(const Nfs4AiWorld& w, Nfs4Rec car);                    // the lane and both neighbours are off the road
+/* the target point relative to the car; false: the original resets the car here (not ported) */
+bool nfs4AiSteeringTarget(const Nfs4AiWorld& w, Nfs4Rec car, float out[3]);
+float nfs4AiBrakeDecel(const Nfs4AiWorld& w, Nfs4Rec car, float speedError);   // deceleration when too fast
+float nfs4AiAccelFromTable(const Nfs4AiWorld& w, Nfs4Rec car);               // acceleration by track speed (perf table) and race state
+int nfs4AiDriverStyle(const Nfs4AiWorld& w, Nfs4Rec car);                    // the driver's style value
+void nfs4AiLowSpeedYawDamping(const Nfs4AiWorld& w, Nfs4Rec car);            // less yaw rate when slow and sliding
+void nfs4AiSlowMotion(const Nfs4AiWorld& w, Nfs4Rec car);                    // the slow mode
+float nfs4AiLateralSpeedAhead(const Nfs4AiWorld& w, Nfs4Rec car);           // velocity along the road's right vector 2 slices ahead
+void nfs4AiFastMotion(const Nfs4AiWorld& w, Nfs4Rec car);                    // the fast mode: forces along the road
+void nfs4AiNormalMotion(const Nfs4AiWorld& w, Nfs4Rec car);                  // the normal mode: local forces and yaw
+void nfs4AiSlipMotion(const Nfs4AiWorld& w, Nfs4Rec car);                    // the normal mode with slip angle forces
+void nfs4AiRollOut(const Nfs4AiWorld& w, Nfs4Rec car);                       // a wrecked car rolls to a stop
+/* picks the motion mode and integrates; false: a part not ported yet (tipped car) would run */
+bool nfs4AiDispatchMotionMode(const Nfs4AiWorld& w, Nfs4Rec car);
+bool nfs4AiHeadingError(const Nfs4AiWorld& w, Nfs4Rec car);                   // heading, target direction, their difference
 
 /* one motion step of a computer driven car; false: a part not ported yet would run (the caller lets the original run) */
 bool nfs4AiStep(const Nfs4AiWorld& w, Nfs4Rec car);
