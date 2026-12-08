@@ -149,12 +149,16 @@ struct Nfs4AiWorld
     int pursuedCount = 0;
     int policeCount = 0;                   // the cars of the 0x20 list (humans and police)
     const uint32_t* racerCars = nullptr;   // the racers, count racers
+    uint32_t* carEventFree = nullptr;      // free list of the car event nodes (32 x {kind, other, next})
+    int32_t* policeScratch = nullptr;      // 5 dwords: target moving, target same way, slice distance, lane side, ahead xor way
+    const uint32_t* radioEventBits = nullptr;   // per radio event the bit it keeps in a car's car+0x5ac
+    const uint8_t* policeData = nullptr;   // spawn points 8 x 20 bytes, +0x140 per police a bit mask of the racers it radioed about
     const uint32_t* sliceInfo = nullptr;   // a dword per slice : +0 u16, +1 bit 2 no turning, +2 / +3 section bytes
     uint32_t viewCar = 0;                  // the car the sound follows
     /* a function of the original the host provides (eax, edx, ebx as its register arguments; guest addresses for records):
         police radio (car, event, other car), sound (id), clear police spot (index),
         car_user_reset (car, slices ahead). nfs4hp runs the original; the viewer maps what it has. nullptr: none */
-    void (*hostCall)(const Nfs4AiWorld& w, uint32_t address, uint32_t eax, uint32_t edx, uint32_t ebx) = nullptr;
+    void (*hostCall)(const Nfs4AiWorld& w, uint32_t address, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx) = nullptr;
     uint32_t addr(Nfs4Rec r) const { return uint32_t(r.r - mem); }
     mutable int resetAhead = 0;            // set when a port returns false because the original resets the car here: car_user_reset(car, resetAhead) // per car slot 24 bytes, the head of its horn event list first // race options that shrink the "human near" range (x0.9, x0.6)
     Nfs4Rec rec(uint32_t address) const { return Nfs4Rec{mem + address}; }
@@ -308,6 +312,28 @@ void nfs4AiPoliceLeaveChase(const Nfs4AiWorld& w, Nfs4Rec car);                /
 void nfs4AiPoliceRelease(const Nfs4AiWorld& w, Nfs4Rec car);                   // the last chaser closes the record; stand down
 void nfs4AiPoliceGiveUp(const Nfs4AiWorld& w, Nfs4Rec car);                    // radio 7, release, temper + 1
 void nfs4AiClearContact(Nfs4Rec car);                                           // car+0x930 / 0x934
+int nfs4AiPoliceTargetScore(const Nfs4AiWorld& w, Nfs4Rec police, Nfs4Rec racer);   // police may be the null record
+void nfs4AiPoliceStartChase(const Nfs4AiWorld& w, int kind, Nfs4Rec police, Nfs4Rec racer, float speed);
+bool nfs4AiPoliceFindTarget(const Nfs4AiWorld& w, Nfs4Rec police);           // the best seen racer in range: chase it
+bool nfs4AiPoliceAheadOfTarget(const Nfs4AiWorld& w, Nfs4Rec police);        // 1..103 slices past the target's 10-unit look-ahead point
+bool nfs4AiPoliceNarrowAhead(const Nfs4AiWorld& w, Nfs4Rec police);          // the same at 30 units, on a road of at most 3 lanes
+bool nfs4AiPoliceLaneOffRoad(const Nfs4AiWorld& w, Nfs4Rec police);          // lane car+0x5c4 (spawn kind 5: also 0x5c8/0x5cc) off or on the road edge
+void nfs4AiPoliceRadioStatus(const Nfs4AiWorld& w, Nfs4Rec police);         // radio 0x0e/0x0f about the target, 0 about itself, else clear the bits
+void nfs4AiPoliceLongChaseRadio(const Nfs4AiWorld& w, Nfs4Rec police);       // radio 0x18 when the chase runs long
+void nfs4AiPoliceTargetGeometry(const Nfs4AiWorld& w, Nfs4Rec police);       // the target's side, direction, distance, lane into ..
+void nfs4AiPoliceChaseLaneVotes(const Nfs4AiWorld& w, Nfs4Rec police);      // lane votes from the target geometry
+void nfs4AiPursuitCaughtUp(const Nfs4AiWorld& w, Nfs4Rec racer);             // a chaser within 13 slices: pursuit record state 2
+uint32_t nfs4AiSliceLaneFlag(const Nfs4AiWorld& w, int slice, int lane);      // the slice's lane mask (+0x4c) bit of a lane
+void nfs4AiPoliceTakeSpot(const Nfs4AiWorld& w, Nfs4Rec police);           // a free spot: set it up here, siren sound, radio 0x10; car+0x6c5 bit 8
+void nfs4AiPoliceTurnToTarget(const Nfs4AiWorld& w, Nfs4Rec police);         // turn when the target drives the other way and has passed
+bool nfs4AiCarEventPop(const Nfs4AiWorld& w, Nfs4Rec car, uint32_t& kind, uint32_t& other);   // first node of car+0x680 to the free list
+void nfs4AiPoliceBackupUpdate(const Nfs4AiWorld& w, Nfs4Rec police, int keepOwn);   // a police car following another one
+bool nfs4AiPoliceDropChase(const Nfs4AiWorld& w, Nfs4Rec police);           // too far behind, or the rearmost of many chasers with another target near
+void nfs4AiPoliceChaseSpeed(const Nfs4AiWorld& w, Nfs4Rec police, int close);   // desired speed car+0x804 behind / beside the target
+void nfs4AiPoliceChaseSpeedHard(const Nfs4AiWorld& w, Nfs4Rec police);     // within 13 slices (or caught) close, else flat out
+void nfs4AiPoliceChaseSpeedCalm(const Nfs4AiWorld& w, Nfs4Rec police);     // within 13 slices, else flat out
+bool nfs4AiPoliceBustCheck(const Nfs4AiWorld& w, Nfs4Rec police);            // the target is busted (stopped, car+0x688 == 6)
+bool nfs4AiPoliceRoadblockInPlace(const Nfs4AiWorld& w, Nfs4Rec police);   // its roadblock slice into the spawn point; in the zone and across the road
 int nfs4AiSpawnReady(const Nfs4AiWorld& w, Nfs4Rec car);                       // 1 / 0
 float nfs4AiTrafficSpeed(const Nfs4AiWorld& w, Nfs4Rec car);                   // 40 mph at night without lights, else 85 mph
 void nfs4AiTrafficCruiseSpeed(const Nfs4AiWorld& w, Nfs4Rec car);              // desired speed: section speed + 1, capped by kind and traffic speed
