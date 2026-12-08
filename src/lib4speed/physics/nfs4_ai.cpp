@@ -1977,17 +1977,13 @@ void nfs4AiHornQueue(const Nfs4AiWorld& w, Nfs4Rec car)
 int nfs4AiBrainGate(const Nfs4AiWorld& w, Nfs4Rec car)
 {
     const uint32_t state = car.u(0x5bc);
-    const bool police = (car.b(0x1f8) & 0x10) == 0 && (car.b(0x1f8) & 0x20) != 0;
-    if (police && (state == 1 || (state != 2 && (car.b(0x5a8) & 2)))) return -1;   // the police's spawn : not ported
     if (!w.placeCar && (state == 1 || (state != 2 && (car.b(0x5a8) & 2)))) return -1;
     if (!nfs4AiBrainRate(w, car)) return 0;
     nfs4AiHornQueue(w, car);
     if (state == 1)
     {   // parked
-        const int ready = nfs4AiSpawnReady(w, car);
-        if (ready < 0) return -1;
-        if (ready == 0) return 0;
-        if (!nfs4AiUnpark(w, car)) return -1;
+        if (nfs4AiSpawnReady(w, car) == 0) return 0;
+        nfs4AiUnpark(w, car);
         car.i(0x5bc) = 2;
         return 1;
     }
@@ -2646,21 +2642,84 @@ void nfs4AiPark(const Nfs4AiWorld& w, Nfs4Rec car)
     car.b(0x5a8) |= 4;
 }
 
-bool nfs4AiUnpark(const Nfs4AiWorld& w, Nfs4Rec car)
+void nfs4AiUnpark(const Nfs4AiWorld& w, Nfs4Rec car)
 {
-    if ((car.b(0x1f8) & 0x10) == 0 && (car.b(0x1f8) & 0x20)) return false;   // police:
     car.b(0x5a8) &= 0xfb;
     --*w.parkedCount;
     car.b(4) = 1;
     if (car.b(0x1f8) & 0x10) nfs4AiTrafficSpawn(w, car);
-    return true;
+    if (car.b(0x1f8) & 0x20) nfs4AiPoliceSpawn(w, car);
+}
+
+void nfs4AiPoliceCruiseSpeed(const Nfs4AiWorld& w, Nfs4Rec car, float factor, float add)
+{
+    car.desiredSpeed() = float(double(nfs4AiSectionSpeed(w, car.slice())) * double(factor) + double(add));
+    // the cap (at night without lights 26.82 m/s)
+    const float cap = car.i(0x66c) == 0 && w.night ? fromBits(0x41d6930c) : car.f(0x6e4);
+    if (double(car.desiredSpeed()) > double(cap)) car.desiredSpeed() = cap;
+    if (w.reverseRaw != 0) car.b(0x807) ^= 0x80;
+    if (car.b(0x5a9) & 2) car.b(0x807) ^= 0x80;
+}
+
+void nfs4AiPoliceSpawn(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const Nfs4Rec point = w.rec(car.u(0x774));
+    car.slice() = point.i(0) >> 16;
+    for (;;)
+    {   // 10 slices on (in the car's direction) while there is a lane gap near
+        const int s = car.slice();
+        if (!nfs4AiLaneGapNear(w, s)) break;
+        const int dir = ((car.b(0x5a9) & 2) == 0 ? 1 : 0) ^ w.reverseRaw;
+        int t = s + (dir != 0 ? 10 : -10);
+        if (t >= w.sliceCount) t -= w.sliceCount;
+        else if (t < 0) t += w.sliceCount;
+        car.slice() = t;
+    }
+    if (point.b(6) != 0) car.b(0x5a9) |= 2;
+    else car.b(0x5a9) &= 0xfd;
+    if (w.sideRuleOff) car.b(0x5a9) &= 0xfd;
+    const int s = car.slice();
+    const bool same = (car.b(0x5a9) & 2) == 0;
+    double lat;
+    if ((((same ? 1 : 0) ^ w.reverseRaw) != 0 && w.sideRule == 1) || (((same ? 0 : 1) ^ w.reverseRaw) != 0 && w.sideRule == -1))
+    {
+        const float width = sliceF(w, s, 0x3c);
+        lat = double(lanesRight(w, s)) * double(width) - double(width) * 0.5;
+    }
+    else
+    {
+        const float width = sliceF(w, s, 0x38);
+        lat = double(lanesLeft(w, s)) * -double(width) + double(width) * 0.5;
+    }
+    car.lateralTarget() = float(lat);
+    car.f(0x5e0) = 1.0f;
+    car.lateralTarget() = float(double(car.f(0x5e0)) + double(car.lateralTarget()));
+    nfs4AiPoliceCruiseSpeed(w, car, fromBits(0x3f9851ec), 0.0f);
+    car.f(0x820) = car.desiredSpeed();
+    car.f(0x824) = float(std::fabs(double(car.f(0x820))));
+    car.i(0x5b0) = 0;
+    car.b(0x6c4) &= 0xef;   // siren off
+    car.i(0x6ec) = 0;
+    nfs4AiPlaceMoving(w, car);
+    car.u(0x6d0) = nfs4AiRandomScaled(w, 3);
+    float top = 0.0f;   // the fastest pursued car's top speed
+    for (int k = 0; k < w.pursuedCount; ++k)
+    {
+        const float v = w.rec(w.rec(w.pursuedCars[k]).u(0x474)).f(0x180);
+        if (double(v) > double(top)) top = v;
+    }
+    if (0.0 < double(top))
+    {
+        const float own = w.rec(car.u(0x474)).f(0x180);
+        car.f(0x6e4) = double(top) <= double(own) ? top : own;
+    }
+    if (w.policeCount - 1 == car.i(0x6c8) && w.radioEvent) w.radioEvent(w, car, 0x17);
 }
 
 int nfs4AiSpawnReady(const Nfs4AiWorld& w, Nfs4Rec car)
 {
     if (car.b(0x1f8) & 0x10) return nfs4AiTrafficMayReturn(w, car) ? 1 : 0;
-    if (car.b(0x1f8) & 0x20) return -1;   // police:
-    return 0;
+    return (car.b(0x1f8) & 0x20) ? 1 : 0;
 }
 
 }
