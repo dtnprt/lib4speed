@@ -127,6 +127,23 @@ struct Nfs4AiWorld
     const uint32_t* trafficCars = nullptr; // the traffic cars' records, count trafficCount
     int trafficCount = 0;
     const char* trafficHonk = nullptr;     // the honk of traffic at an oncoming racer ("MBT")
+    // traffic spawning (the brain gate's park / unpark)
+    const uint32_t* watched = nullptr;     // the cars traffic spawns around (humans and racers with car flag 4), count watchedCount
+    int watchedCount = 0;
+    int humanSlots = 0;                    // the human players' second count
+    const uint32_t* aiCars = nullptr;      // the AI driven racers, count lapCount
+    int32_t* parkedCount = nullptr;        // traffic cars parked
+    int maxActiveTraffic = 0;
+    int parkTicksRange = 0;                // a parked car waits 1..this brain calls
+    const float* laneJitter = nullptr;     // 4 lateral offsets for a spawned car
+    const float* parkOffset = nullptr;     // where a parked car waits: slice 0 + this offset (3 floats)
+    const float* spawnOffset = nullptr;    // the offset template of a spawned car (3 floats; [0], [1] replaced)
+    /* placing a car on the road (the original's (car, slice, offset {lateral, height, ?}, reversed)): the host does it
+       (nfs4hp: the original function; the viewer: its own placement), then the port sets the speed along car+0x4c.
+       repairCar: the original's (damage cleared). */
+    void (*placeCar)(const Nfs4AiWorld& w, Nfs4Rec car, int slice, const float offset[3], int reversed) = nullptr;
+    void (*repairCar)(const Nfs4AiWorld& w, Nfs4Rec car) = nullptr;
+    void* host = nullptr;                  // for the callbacks
     mutable int resetAhead = 0;            // set when a port returns false because the original resets the car here: car_user_reset(car, resetAhead) // per car slot 24 bytes, the head of its horn event list first // race options that shrink the "human near" range (x0.9, x0.6)
     Nfs4Rec rec(uint32_t address) const { return Nfs4Rec{mem + address}; }
     int32_t& brainI(uint32_t off) const { return *reinterpret_cast<int32_t*>(brain + off); }
@@ -240,6 +257,18 @@ bool nfs4AiCarWithin700(const Nfs4AiWorld& w, const float* position, uint32_t ot
 uint32_t nfs4AiRacerWithin700(const Nfs4AiWorld& w, Nfs4Rec car);              // the first racer or human within 700 m, or 0
 bool nfs4AiShouldPark(const Nfs4AiWorld& w, Nfs4Rec car);                      // traffic: no racer within 700 m any more
 // traffic (the driver task and its parts)
+uint32_t nfs4AiRandomScaled(const Nfs4AiWorld& w, uint32_t n);               // the game's generator: (middle 16 bits x n) >> 16
+uint32_t nfs4AiRacerNearSlice(const Nfs4AiWorld& w, int slice);                // a racer or human within 48 slices, or 0
+bool nfs4AiLaneGapNear(const Nfs4AiWorld& w, int slice);                       // a lane gap within 2 slices
+uint32_t nfs4AiLeastWatched(const Nfs4AiWorld& w);                             // the watched car with the fewest traffic cars
+void nfs4AiTrafficSpawnSlice(const Nfs4AiWorld& w, Nfs4Rec car);               // 151 (+20 per try) slices from the watched car
+void nfs4AiTrafficSetUp(const Nfs4AiWorld& w, Nfs4Rec car);                    // repair, lane, speed, place
+void nfs4AiPlaceMoving(const Nfs4AiWorld& w, Nfs4Rec car);                     // place on car+0xf8 at car+0x808, speed along the road
+void nfs4AiTrafficSpawn(const Nfs4AiWorld& w, Nfs4Rec car);                    // direction, watched car, slice, set up
+bool nfs4AiTrafficMayReturn(const Nfs4AiWorld& w, Nfs4Rec car);                // parked time over and room for one more
+void nfs4AiPark(const Nfs4AiWorld& w, Nfs4Rec car);
+bool nfs4AiUnpark(const Nfs4AiWorld& w, Nfs4Rec car);                          // false: a police car (not ported)
+int nfs4AiSpawnReady(const Nfs4AiWorld& w, Nfs4Rec car);                       // 1 / 0, -1: a police car (not ported)
 float nfs4AiTrafficSpeed(const Nfs4AiWorld& w, Nfs4Rec car);                   // 40 mph at night without lights, else 85 mph
 void nfs4AiTrafficCruiseSpeed(const Nfs4AiWorld& w, Nfs4Rec car);              // desired speed: section speed + 1, capped by kind and traffic speed
 void nfs4AiTrafficFollow(const Nfs4AiWorld& w, Nfs4Rec car);                   // keep behind the car ahead in the lane

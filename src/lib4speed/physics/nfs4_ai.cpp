@@ -1977,13 +1977,36 @@ void nfs4AiHornQueue(const Nfs4AiWorld& w, Nfs4Rec car)
 int nfs4AiBrainGate(const Nfs4AiWorld& w, Nfs4Rec car)
 {
     const uint32_t state = car.u(0x5bc);
-    if (state == 1) return -1;                                   // parked traffic: the spawn is not ported
-    if (state != 2 && (car.b(0x5a8) & 2)) return -1;              // parking a new traffic car : not ported
+    const bool police = (car.b(0x1f8) & 0x10) == 0 && (car.b(0x1f8) & 0x20) != 0;
+    if (police && (state == 1 || (state != 2 && (car.b(0x5a8) & 2)))) return -1;   // the police's spawn : not ported
+    if (!w.placeCar && (state == 1 || (state != 2 && (car.b(0x5a8) & 2)))) return -1;
     if (!nfs4AiBrainRate(w, car)) return 0;
     nfs4AiHornQueue(w, car);
-    if (state != 2) { car.i(0x5bc) = 2; return 0; }
-    if (nfs4AiShouldPark(w, car)) return -1;                      // no racer near: parking is not ported
-    return 1;
+    if (state == 1)
+    {   // parked
+        const int ready = nfs4AiSpawnReady(w, car);
+        if (ready < 0) return -1;
+        if (ready == 0) return 0;
+        if (!nfs4AiUnpark(w, car)) return -1;
+        car.i(0x5bc) = 2;
+        return 1;
+    }
+    if (state == 2)
+    {
+        if (!nfs4AiShouldPark(w, car)) return 1;
+        nfs4AiPark(w, car);
+        car.i(0x5bc) = 1;
+        return 0;
+    }
+    car.i(0x5bc) = 2;
+    if (car.b(0x5a8) & 2)
+    {   // a new traffic car waits parked at slice 0
+        float off[3] = {w.parkOffset[0], w.parkOffset[1], w.parkOffset[2]};
+        w.placeCar(w, car, 0, off, w.reverseRaw);
+        nfs4AiPark(w, car);
+        car.i(0x5bc) = 1;
+    }
+    return 0;
 }
 
 void nfs4AiFinishedSpeed(const Nfs4AiWorld& w, Nfs4Rec car)
@@ -2463,5 +2486,181 @@ bool nfs4AiTrafficTask(const Nfs4AiWorld& w, Nfs4Rec car)
     }
 }
 
+
+
+// traffic spawning
+
+uint32_t nfs4AiRandomScaled(const Nfs4AiWorld& w, uint32_t n)
+{
+    const uint32_t prod = *w.randomState * *w.randomMultiplier;
+    *w.randomLast = prod;
+    *w.randomState = prod & 0xffff;
+    const uint32_t x = (prod & 0xffff00) >> 8;
+    return (x * n) >> 16;
+}
+
+uint32_t nfs4AiRacerNearSlice(const Nfs4AiWorld& w, int slice)
+{
+    for (int k = 0; k < w.carCount; ++k)
+    {
+        const Nfs4Rec c = w.rec(w.cars[k]);
+        if ((c.b(0x1f8) & 1) == 0 && (c.b(0x1f8) & 0x20) == 0) continue;
+        int d = nfs4AiSliceDelta(w, c.slice(), slice);
+        d = d > 0 ? d : -d;
+        if (d < 0x31) return w.cars[k];
+    }
+    return 0;
+}
+
+bool nfs4AiLaneGapNear(const Nfs4AiWorld& w, int s)
+{
+    const int n = w.sliceCount;
+    bool r = nfs4AiLanesHaveGap(w, s - 2 < 0 ? s - 2 + n : s - 2);
+    r = nfs4AiLanesHaveGap(w, s - 1 < 0 ? s - 1 + n : s - 1) || r;
+    r = nfs4AiLanesHaveGap(w, s) || r;
+    r = nfs4AiLanesHaveGap(w, s + 1 >= n ? s + 1 - n : s + 1) || r;
+    r = nfs4AiLanesHaveGap(w, s + 2 >= n ? s + 2 - n : s + 2) || r;
+    return r;
+}
+
+uint32_t nfs4AiLeastWatched(const Nfs4AiWorld& w)
+{
+    int counts[54] = {};
+    const int n = w.watchedCount;
+    for (int i = 0; i < n && i < 54; ++i)
+        for (int k = 0; k < w.trafficCount; ++k)
+        {
+            const Nfs4Rec t = w.rec(w.trafficCars[k]);
+            if ((t.b(0x5a8) & 4) == 0 && t.u(0x67c) == w.watched[i]) ++counts[i];
+        }
+    int best = 10000;
+    uint32_t r = w.cars[0];
+    for (int i = 0; i < n && i < 54; ++i)
+        if (counts[i] < best) { best = counts[i]; r = w.watched[i]; }
+    return r;
+}
+
+void nfs4AiTrafficSpawnSlice(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    int sign = 1;
+    const uint32_t fa = car.u(0x67c);
+    if (fa != 0)
+    {
+        const Nfs4Rec f = w.rec(fa);
+        const bool oncoming = (car.b(0x5a9) & 2) != 0;
+        const bool fast = double(f.f(0x824)) > 13.4109;
+        if (f.i(0x554) != 0) sign = !oncoming ? -1 : fast ? -1 : 1;
+        else sign = oncoming ? 1 : fast ? 1 : -1;
+    }
+    int step = sign * 0x97;
+    const Nfs4Rec f = w.rec(car.u(0x67c));
+    for (;;)
+    {
+        const int dir = ((f.b(0x5a9) & 2) == 0 ? 1 : 0) ^ w.reverseRaw;
+        const int v = dir != 0 ? step : -step;
+        int s = v + f.slice();
+        if (v >= 0) { if (s >= w.sliceCount) s -= w.sliceCount; }
+        else if (s < 0) s += w.sliceCount;
+        step += sign * 20;
+        if (nfs4AiLaneGapNear(w, s)) continue;
+        if (nfs4AiRacerNearSlice(w, s) != 0) continue;
+        car.slice() = s;
+        return;
+    }
+}
+
+void nfs4AiPlaceMoving(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const int reversed = w.reverseRaw ^ ((car.b(0x5a9) & 2) ? 1 : 0);
+    const float off[3] = {car.lateralTarget(), 1.0f, w.spawnOffset[2]};
+    w.placeCar(w, car, car.slice(), off, reversed);
+    const double speed = double(car.trackSpeed());
+    float fwd[3]; std::memcpy(fwd, car.v(0x4c), 12);
+    for (int j = 0; j < 3; ++j) car.velocity()[j] = float(double(fwd[j]) * speed);
+    for (uint32_t o = 0x58; o <= 0x60; o += 4) car.i(o) = 0;
+    car.w(0x1a4) = 0;
+    car.i(0x510) = 0;
+    car.i(0x514) = 0;
+    car.i(0x5d8) = 0;
+}
+
+void nfs4AiTrafficSetUp(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if (w.repairCar) w.repairCar(w, car);
+    const int s = car.slice();
+    const bool same = (car.b(0x5a9) & 2) == 0;
+    double lat;
+    if ((((same ? 1 : 0) ^ w.reverseRaw) != 0 && w.sideRule == 1) || (((same ? 0 : 1) ^ w.reverseRaw) != 0 && w.sideRule == -1))
+    {   // the outer lane on the right
+        const float width = sliceF(w, s, 0x3c);
+        lat = double(lanesRight(w, s)) * double(width) - double(width) * 0.5;
+    }
+    else
+    {
+        const float width = sliceF(w, s, 0x38);
+        lat = double(lanesLeft(w, s)) * -double(width) + double(width) * 0.5;
+    }
+    car.lateralTarget() = float(lat);
+    car.f(0x5e0) = w.laneJitter[nfs4AiRandomScaled(w, 4)];
+    car.lateralTarget() = float(double(car.f(0x5e0)) + double(car.lateralTarget()));
+    nfs4AiTrafficCruiseSpeed(w, car);
+    car.f(0x820) = car.desiredSpeed();
+    car.f(0x824) = float(std::fabs(double(car.f(0x820))));
+    nfs4AiPlaceMoving(w, car);
+}
+
+void nfs4AiTrafficSpawn(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if (nfs4AiRandomScaled(w, 100) > 0x45 || w.sideRuleOff) car.b(0x5a9) &= 0xfd;
+    else car.b(0x5a9) |= 2;   // oncoming
+    if (w.watchedCount > 1) car.u(0x67c) = nfs4AiLeastWatched(w);
+    else if (w.humanSlots != 0)
+    {   // one watched car: the last AI racer that has not finished
+        car.u(0x67c) = w.watched[0];
+        for (int k = 0; k < w.lapCount; ++k)
+        {
+            const Nfs4Rec a = w.rec(w.aiCars[k]);
+            if ((a.b(0x1f8) & 1) && (a.i(0x2ac) == 3 || a.i(0x2ac) == 4)) continue;
+            car.u(0x67c) = w.aiCars[k];
+        }
+    }
+    else car.u(0x67c) = w.watched[0];
+    nfs4AiTrafficSpawnSlice(w, car);
+    nfs4AiTrafficSetUp(w, car);
+}
+
+bool nfs4AiTrafficMayReturn(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if (w.raceStartTick + 0x580 > w.tick) return false;
+    if (car.i(0x5dc) <= 0) return false;
+    if (--car.i(0x5dc) != 0) return false;
+    return w.trafficCount - *w.parkedCount < w.maxActiveTraffic;
+}
+
+void nfs4AiPark(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    car.u(0x67c) = 0;
+    car.i(0x5dc) = int32_t(nfs4AiRandomScaled(w, uint32_t(w.parkTicksRange)) + 1);
+    car.b(4) = 0;
+    ++*w.parkedCount;
+    car.b(0x5a8) |= 4;
+}
+
+bool nfs4AiUnpark(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if ((car.b(0x1f8) & 0x10) == 0 && (car.b(0x1f8) & 0x20)) return false;   // police:
+    car.b(0x5a8) &= 0xfb;
+    --*w.parkedCount;
+    car.b(4) = 1;
+    if (car.b(0x1f8) & 0x10) nfs4AiTrafficSpawn(w, car);
+    return true;
+}
+
+int nfs4AiSpawnReady(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if (car.b(0x1f8) & 0x10) return nfs4AiTrafficMayReturn(w, car) ? 1 : 0;
+    if (car.b(0x1f8) & 0x20) return -1;   // police:
+    return 0;
+}
 
 }
