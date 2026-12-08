@@ -9,6 +9,8 @@
 
 namespace lib4speed::physics {
 
+const AiLayout* g_aiLayout = nullptr;
+
 namespace {
 
 constexpr double kFixed = 1.0 / 65536.0;
@@ -44,7 +46,7 @@ inline float clampSym(float x, float lim)
     return y <= lo ? lo : y;
 }
 
-inline AiCar perf(const AiRoad& road, const AiCar& car) { return AiCar{road.record(*reinterpret_cast<uint32_t*>(car.r + 0x528))}; }
+inline AiCar perf(const AiRoad& road, const AiCar& car) { return AiCar{road.record(*reinterpret_cast<uint32_t*>(car.r + car.at(0x528))), AiRecord::Perf}; }
 
 } // namespace
 
@@ -211,7 +213,7 @@ void headingError(const AiRoad& road, const AiCar& car, AiStep& step)
 
 int driverStyle(const AiRoad& road, const AiCar& car)
 {
-    const AiCar driver{road.record(*reinterpret_cast<uint32_t*>(car.r + 0x220))};
+    const AiCar driver{road.record(*reinterpret_cast<uint32_t*>(car.r + car.at(0x220))), AiRecord::Driver};
     const int index = driver.i(0x30);
     int style = index >= 0 && index < 14 ? originalData().driverStyle[index] : 1;
     if ((road.race.gameMode == 1 || road.race.gameMode == 2) && style == 0) style = 1;
@@ -865,7 +867,7 @@ float trackSpeedScale(const AiRoad& road)
 namespace {
 int driverIndex(const AiRoad& road, const AiCar& car)
 {
-    const int i = AiCar{road.record(*reinterpret_cast<uint32_t*>(car.r + 0x220))}.i(0x30);
+    const int i = AiCar{road.record(*reinterpret_cast<uint32_t*>(car.r + car.at(0x220))), AiRecord::Driver}.i(0x30);
     return std::min(std::max(i, 0), 13);
 }
 }

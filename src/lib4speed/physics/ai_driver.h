@@ -116,15 +116,33 @@ struct AiRoad
     AiRace race;
 };
 
+/* record layouts of another game: the AI code is written with NFS3 offsets; a table maps each NFS3 offset to the other game's
+   (NFS4). Null (the default): NFS3, the offsets are used as they are. Arrays keep their element order. */
+struct AiLayout
+{
+    const uint16_t* car = nullptr;      // car record, 0x1000 entries
+    const uint16_t* perf = nullptr;     // performance block (car+0x528 in NFS3)
+    const uint16_t* driver = nullptr;   // driver block (car+0x220 in NFS3)
+};
+extern const AiLayout* g_aiLayout;
+enum class AiRecord : uint8_t { Car, Perf, Driver };
+
 /* the car record of the original (0x9ac bytes), seen by the AI */
 struct AiCar
 {
     uint8_t* r;
-    float& f(uint32_t o) const { return *reinterpret_cast<float*>(r + o); }
-    int32_t& i(uint32_t o) const { return *reinterpret_cast<int32_t*>(r + o); }
-    uint8_t& b(uint32_t o) const { return r[o]; }
-    uint16_t& w(uint32_t o) const { return *reinterpret_cast<uint16_t*>(r + o); }
-    float* v(uint32_t o) const { return reinterpret_cast<float*>(r + o); }
+    AiRecord kind = AiRecord::Car;
+    uint32_t at(uint32_t o) const
+    {
+        if (!g_aiLayout) return o;
+        const uint16_t* t = kind == AiRecord::Car ? g_aiLayout->car : kind == AiRecord::Perf ? g_aiLayout->perf : g_aiLayout->driver;
+        return t && o < 0x1000 ? t[o] : o;
+    }
+    float& f(uint32_t o) const { return *reinterpret_cast<float*>(r + at(o)); }
+    int32_t& i(uint32_t o) const { return *reinterpret_cast<int32_t*>(r + at(o)); }
+    uint8_t& b(uint32_t o) const { return r[at(o)]; }
+    uint16_t& w(uint32_t o) const { return *reinterpret_cast<uint16_t*>(r + at(o)); }
+    float* v(uint32_t o) const { return reinterpret_cast<float*>(r + at(o)); }
 
     int32_t& slice() const { return i(0x1c); }               // the road slice the car is on
     float* position() const { return v(0x98); }
@@ -141,13 +159,13 @@ struct AiCar
     float& trackSpeed() const { return f(0x7c4); }           // |speed along the road|
     float& lateralOffset() const { return f(0x7c8); }        // offset of the target point from the road centre (m, along the road basis right row)
     int32_t& backing() const { return i(0x7d4); }            // 1: the car backs up (looks behind)
-    uint32_t& followed() const { return *reinterpret_cast<uint32_t*>(r + 0x624); }   // the car this one follows or blocks (0: none)
+    uint32_t& followed() const { return *reinterpret_cast<uint32_t*>(r + at(0x624)); }   // the car this one follows or blocks (0: none)
     float& desiredSpeed() const { return f(0x7b0); }
     float& lateralPosition() const { return f(0x7b8); }      // the car's own offset from the road centre
     int32_t& headingFixed() const { return i(0x210); }       // heading in 1/1024 turns
     int32_t& stuckTicks() const { return i(0x7d8); }         // ticks off its lanes and slow
     int32_t& backingCount() const { return i(0x658); }       // how often the car backed up since it last drove
-    uint32_t& category() const { return *reinterpret_cast<uint32_t*>(r + 0x200); }   // 0x01 racer, 0x02 AI dynamics, 0x08 opponent, 0x10 traffic, 0x20 police
+    uint32_t& category() const { return *reinterpret_cast<uint32_t*>(r + at(0x200)); }   // 0x01 racer, 0x02 AI dynamics, 0x08 opponent, 0x10 traffic, 0x20 police
     int32_t& progress() const { return i(8); }               // slices driven (lap * slices + slice)
     int32_t& slot() const { return i(0x1f0); }
     float& planarSpeed() const { return f(0xb8); }
