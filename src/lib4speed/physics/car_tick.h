@@ -30,6 +30,10 @@ struct CarParams {
     bool absOn = false;             // perf+0x1d4
     float massA = 0, massB = 0;     // car+0xb0, car+0x100 (their product scales the yaw torques)
     float yawTorqueScale = 1;       // NFS4 multiplies the body yaw torque by 4 (car_physics_tick), NFS3 by 1
+    bool nfs4WheelGrip = false;     // NFS4 speed dependent wheel grip: stiffness * (1 - damage / 2), arcade factor on all wheels, rear (v*k)*1.5 (1.75 with the air brake out)
+    float bodyDamage = 0;           // NFS4 car+0x578 (grows in crashes)
+    bool exactPlanarSpeed = false;  // NFS4 : sqrt(vz^2 + vx^2); NFS3: the approximation hypotApprox
+    bool airBrake = false;          // NFS4: air brake out: car type perf+0x254 == 1 and the brake pedal car+0x54c > 0.15
     float driverGrip = 1;           // driver+0x58
     float driverSkill = 1;          // driver+0x54
     // race

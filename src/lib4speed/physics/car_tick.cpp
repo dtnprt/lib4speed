@@ -105,6 +105,23 @@ void wheelLoads(const CarParams& p, const CarWorld& w, CarState& c)
             load = load * 1.40999997f;
     }
     const float vz = c.localVelocity[2];
+    if (p.nfs4WheelGrip)
+    {   // NFS4 car_wheel_loads: one factor k for all wheels
+        float k = (1.0f - p.bodyDamage * 0.5f) * p.stiffness;
+        if (absf(vz) > 10.0f)
+        {
+            if (p.arcadeRace != 0)
+                k = k * 1.40999997f;
+            c.wheelGrip[0] = c.wheelGrip[1] = (vz * k) + 1.0f;
+            c.wheelGrip[2] = c.wheelGrip[3] = ((vz * k) * (p.airBrake ? 1.75f : 1.5f)) + 1.0f;
+        }
+        else
+        {
+            const float g = p.arcadeRace != 0 ? (k * 1.40999997f) + 1.0f : 1.0f + k;
+            for (float& v : c.wheelGrip) v = g;
+        }
+        return;
+    }
     if (bits(absf(vz)) > bits(10.0f))
     {
         float t = p.stiffness;
@@ -145,7 +162,8 @@ void stepCar(const CarParams& p, const CarWorld& w, CarState& c)
     // slip ratio and signed planar speed
     c.slipRatio = absf(c.localVelocity[2]) > 5.0f ? c.localVelocity[0] / c.localVelocity[2] : 0.f;
     {
-        float speed = hypotApprox(absf(c.localVelocity[0]), absf(c.localVelocity[2]));
+        float speed = p.exactPlanarSpeed ? float(std::sqrt(double(c.localVelocity[2]) * double(c.localVelocity[2]) + double(c.localVelocity[0]) * double(c.localVelocity[0])))
+                                         : hypotApprox(absf(c.localVelocity[0]), absf(c.localVelocity[2]));
         if (!(0.0f <= c.localVelocity[2]))
             speed = -speed;
         c.planarSpeed = speed;

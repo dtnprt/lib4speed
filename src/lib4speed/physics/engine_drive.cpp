@@ -131,7 +131,8 @@ float stepEngine(const EngineData& d, const EngineInput& in, EngineState& s)
         scale = (1.0f + d.driverSkill) / 3.0f;
         scale = scale * 0.367571592f;
     }
-    float drag = d.dragCoefficient * in.forwardSpeed * in.forwardSpeed * in.forwardSpeed * scale;
+    const float dragBase = (d.dragDamage * 0.5f + 1.0f) * d.dragCoefficient;
+    float drag = dragBase * in.forwardSpeed * in.forwardSpeed * in.forwardSpeed * scale;
     if (fabsf_(in.forwardSpeed) > d.maxSpeed)
     {
         float over2 = fabsf_(in.forwardSpeed) - d.maxSpeed;
