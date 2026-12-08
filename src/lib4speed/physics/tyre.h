@@ -64,6 +64,9 @@ float tyreGrip(const TyreCar& car);          // grip loss factor by surface and 
 int slideCap(const TyreCar& car);
 float gripCurve(float x);
 float clutchGripFactor(const TyreCar& car);
+/* NFS4 car setup : the per car grip loss per surface and the slide cap from the driver value
+   (driver grip; 1.0 in split screen and game modes 1/2): the arcade tyre grip formulas of NFS3 always, the cap not truncated */
+void nfs4TyreTables(const TyreCar& car, std::array<float, 3>& gripLoss, float& slideCapValue);
 
 void rotateTurns(float x, float z, float turns, float& outX, float& outZ);
 void slideHandler(TyreCar& car, Wheel& w);

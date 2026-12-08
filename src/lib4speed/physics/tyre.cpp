@@ -64,6 +64,21 @@ float tyreGrip(const TyreCar& c)
     return curve(28.f, 40.f, 16.f);
 }
 
+void nfs4TyreTables(const TyreCar& c, std::array<float, 3>& gripLoss, float& slideCapValue)
+{
+    // the x87 chain is not rounded until the store: (m - 0.8) * scale, base - that, floor, 1 / x
+    const double m = double(driverValue(c));
+    auto curve = [&](double base, double scale, double floor_) {
+        double x = base - (m + double(-0.800000012f)) * scale;
+        x = x >= floor_ ? x : floor_;
+        return float(1.0 / x);
+    };
+    gripLoss[0] = curve(28.0, 40.0, 16.0);
+    gripLoss[1] = float(double(curve(16.0, 32.0, 6.0)) * 3.0);
+    gripLoss[2] = float(double(curve(12.0, 24.0, 4.0)) * 3.0);
+    slideCapValue = float(12.0 - m * 4.0);
+}
+
 int slideCap(const TyreCar& c)
 {
     const float m = driverValue(c);
