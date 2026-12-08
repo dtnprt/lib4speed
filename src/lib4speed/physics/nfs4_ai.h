@@ -154,6 +154,12 @@ struct Nfs4AiWorld
     int32_t ticketsToLose = 0;             // the busts that end a racer's race
     int32_t bustViewMode = 0;              // 1: a bust sets bustView
     int32_t* bustView = nullptr;
+    uint32_t heli = 0;                     // the helicopter object (order record at +0x298), heliCount
+    int32_t heliCount = 0;
+    const uint32_t* policeCars = nullptr;  // the police cars, count policeCount
+    const uint32_t* helis = nullptr;       // the helicopter objects, count heliCount
+    const uint32_t* humanSlotCars = nullptr;   // the list counted by humanSlots
+    uint32_t roadblocks = 0;               // 4 roadblock records of 0x210 : +0 state, +4 slice, +8 cars, +0xc car list, +0x200 objects
     int32_t* policeScratch = nullptr;      // 5 dwords: target moving, target same way, slice distance, lane side, ahead xor way
     const uint32_t* radioEventBits = nullptr;   // per radio event the bit it keeps in a car's car+0x5ac
     const uint8_t* policeData = nullptr;   // spawn points 8 x 20 bytes, +0x140 per police a bit mask of the racers it radioed about
@@ -343,6 +349,26 @@ void nfs4AiPoliceContact(const Nfs4AiWorld& w, Nfs4Rec police, Nfs4Rec racer);  
 void nfs4AiPoliceStartBust(const Nfs4AiWorld& w, Nfs4Rec police);          // the nearest chaser becomes the officer rec+0x64, radio 9 / 0xa, contact
 void nfs4AiPoliceReset(const Nfs4AiWorld& w, Nfs4Rec police);              // first call after a (re)spawn: the state for its spawn kind
 bool nfs4AiPoliceTask(const Nfs4AiWorld& w, Nfs4Rec police);               // the police brain, states car+0x6bc 0..11; false: not ported
+// the police dispatcher (the radio 's orders)
+void nfs4AiHeliOrder(const Nfs4AiWorld& w, int heli, int kind, uint32_t target, int slice, int range, int oncoming);
+void nfs4AiPoliceOrder(const Nfs4AiWorld& w, Nfs4Rec police, int kind, uint32_t a8, uint32_t ac, uint32_t a10, int slice, int range, int oncoming);   // spawn point
+void nfs4AiPoliceOrderRestart(Nfs4Rec police, const Nfs4AiWorld& w);         // spawn point +1 = 0
+void nfs4AiPursuitStartFirst(const Nfs4AiWorld& w);                          // the first racer's pursuit, heli on it
+void nfs4AiPoliceOrderHome(const Nfs4AiWorld& w, Nfs4Rec police);           // its home point n as the order
+void nfs4AiRoadblockTimers(const Nfs4AiWorld& w, Nfs4Rec block);          // 3 x (+0x30 = tick + 0x140 + 64 * random 30), state 2
+void nfs4AiHeliRetarget(const Nfs4AiWorld& w, Nfs4Rec heli);               // the best pursuit for the heli
+void nfs4AiHeliKeepOn(const Nfs4AiWorld& w, Nfs4Rec racer);                 // helis waiting (heli+0x288 3) on its pursuit: kind 5 again
+void nfs4AiHeliChase(const Nfs4AiWorld& w, Nfs4Rec pursuit);               // the heli onto this pursuit unless it chases one
+void nfs4AiPursuitEnded(const Nfs4AiWorld& w, Nfs4Rec racer);               // its police home, escorts restart, roadblocks reset, helis retarget
+void nfs4AiPoliceHomeIfKind3(const Nfs4AiWorld& w, Nfs4Rec police);
+uint32_t nfs4AiRoadblockSlot(const Nfs4AiWorld& w);                        // a free roadblock record of 4 (0x210 each), else a finished one
+uint32_t nfs4AiDispatchPickPolice(const Nfs4AiWorld& w, Nfs4Rec pursuit, uint32_t place);   // the best free police car for a job
+void nfs4AiDispatchIntercept(const Nfs4AiWorld& w, Nfs4Rec police, Nfs4Rec pursuit);       // kind 3 halfway to the target
+bool nfs4AiDispatchRoadblockHere(const Nfs4AiWorld& w, Nfs4Rec police);   // a roadblock at its slice (kind 4, range 9), else home
+bool nfs4AiDispatchRoadblockAhead(const Nfs4AiWorld& w, Nfs4Rec police);  // by chance a roadblock 3 slices ahead with a second car
+// the radio / dispatcher: event (0..0x1d) from car to "about"; 0 when already reported (bit in about+0x5ac), else 1.
+// Speech (414xxx / 415xxx) goes through hostCall.
+uint32_t nfs4AiPoliceRadio(const Nfs4AiWorld& w, Nfs4Rec car, int event, Nfs4Rec about);
 int nfs4AiSpawnReady(const Nfs4AiWorld& w, Nfs4Rec car);                       // 1 / 0
 float nfs4AiTrafficSpeed(const Nfs4AiWorld& w, Nfs4Rec car);                   // 40 mph at night without lights, else 85 mph
 void nfs4AiTrafficCruiseSpeed(const Nfs4AiWorld& w, Nfs4Rec car);              // desired speed: section speed + 1, capped by kind and traffic speed
