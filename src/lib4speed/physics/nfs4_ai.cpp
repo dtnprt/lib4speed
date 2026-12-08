@@ -3056,9 +3056,10 @@ bool nfs4AiPoliceLaneOffRoad(const Nfs4AiWorld& w, Nfs4Rec police)
 }
 
 namespace {
-void policeRadio(const Nfs4AiWorld& w, Nfs4Rec police, int event, uint32_t about)
+// 0 when the event was already reported about that car (its bit in car+0x5ac), else 1
+uint32_t policeRadio(const Nfs4AiWorld& w, Nfs4Rec police, int event, uint32_t about)
 {
-    if (w.hostCall) w.hostCall(w, 0x409600, w.addr(police), uint32_t(event), about, 0);
+    return w.hostCall ? w.hostCall(w, 0x409600, w.addr(police), uint32_t(event), about, 0) : 0;
 }
 int word1a4(Nfs4Rec car) { return int(car.u(0x1a4) & 0xffff); }
 }
@@ -3422,6 +3423,372 @@ bool nfs4AiPoliceRoadblockInPlace(const Nfs4AiWorld& w, Nfs4Rec police)
     if (d <= 0xaf || d >= 0x10e) return false;
     const int s = police.slice();
     return 7 - sliceI(w, s, 0x44) <= police.i(0x5c4) && sliceI(w, s, 0x48) + 6 >= police.i(0x5c4);
+}
+
+void nfs4AiPoliceBusted(const Nfs4AiWorld& w, Nfs4Rec police)
+{
+    Nfs4Rec rec = w.rec(police.u(0x5b4));
+    if (rec.u(0x64) != w.addr(police))
+    {
+        nfs4AiPoliceLeaveChase(w, police);
+        nfs4AiPoliceStandDown(w, police);
+        nfs4AiPoliceSpotClear(w, police);
+        return;
+    }
+    if (rec.i(0x3c) != 1) { nfs4AiPoliceSpotClear(w, police); return; }
+    const uint32_t ra = police.u(0x5b0);
+    Nfs4Rec racer = w.rec(ra);
+    rec.i(0x14) += 1;
+    rec.i(0x28) = 0;
+    const int top = truncInt(double(w.rec(racer.u(0x5b4)).f(0x2c)));
+    rec.i(0x18) = top >= rec.i(0x18) ? top : rec.i(0x18);
+    if (w.bustsToWin == ++police.i(0x2b4))
+    {
+        police.i(0x2bc) = rec.i(0xc) - w.raceStartTick;
+        police.i(0x2ac) = 7;
+    }
+    ++racer.i(0x2b0);
+    police.i(0x2b8) += truncInt(double(w.rec(racer.u(0x5b4)).f(0x2c)));
+    if (w.ticketsToLose <= racer.i(0x2b0))
+    {
+        racer.i(0x2ac) = 4;   // out of the race
+        policeRadio(w, police, 0xc, ra);
+        racer.i(0x2bc) = rec.i(0xc) - w.raceStartTick;
+    }
+    else policeRadio(w, police, 0xb, ra);
+    racer.i(0xa14) = 0;
+    police.i(0xa14) = 0;
+    racer.b(5) = 0;
+    nfs4AiClearContact(racer);
+    rec.i(0x38) = w.tick + 0x380;
+    rec.i(0x2c) = 0;
+    rec.i(0x30) = 0;
+    rec.i(0x3c) = 0;
+    rec.i(0) = 0;
+    rec.i(0x64) = 0;
+    nfs4AiPoliceStandDown(w, police);
+    nfs4AiPoliceSpotClear(w, police);
+}
+
+void nfs4AiPoliceContact(const Nfs4AiWorld& w, Nfs4Rec police, Nfs4Rec racer)
+{
+    if (w.hostCall)
+    {
+        if (racer.b(0x1f8) & 4) w.hostCall(w, 0x4017d0, w.addr(police), w.addr(racer), 0, 0);
+        w.hostCall(w, 0x401dc0, w.addr(racer), 0, 0, 0);
+    }
+    racer.u(0xa14) = w.addr(police);
+    police.u(0xa14) = w.addr(racer);
+}
+
+void nfs4AiPoliceStartBust(const Nfs4AiWorld& w, Nfs4Rec police)
+{
+    Nfs4Rec rec = w.rec(police.u(0x5b4));
+    const uint32_t ra = police.u(0x5b0);
+    const Nfs4Rec racer = w.rec(ra);
+    if (rec.u(0x64) == 0)
+    {
+        float best = 10000.0f;
+        auto pick = [&](bool human) {
+            for (int k = 0; k < rec.i(0x3c); ++k)
+            {
+                const uint32_t chaser = rec.u(0x40 + 4 * uint32_t(k));
+                if (((w.rec(chaser).b(0x1f8) & 4) != 0) != human) continue;
+                const float d = nfs4Distance(&w.rec(chaser).f(8), &racer.f(8));
+                if (double(d) < double(best)) { best = d; rec.u(0x64) = chaser; }
+            }
+        };
+        pick(true);   // a human police car first
+        if (rec.u(0x64) == 0) pick(false);
+        rec.i(8) = w.tick + 0x180;
+    }
+    police.b(0x6c4) |= 0x80;
+    police.b(0x6c4) &= 0xef;
+    policeRadio(w, police, 9, w.addr(police));
+    if (rec.u(0x64) == w.addr(police))
+    {
+        policeRadio(w, police, 0xa, w.addr(police));
+        nfs4AiPoliceContact(w, police, w.rec(ra));
+        rec.i(0xc) = w.tick;
+        if (w.bustViewMode == 1 && w.bustView) *w.bustView = 1;
+    }
+    else if (police.b(0x1f8) & 4) nfs4AiPoliceRelease(w, police);
+}
+
+void nfs4AiPoliceReset(const Nfs4AiWorld& w, Nfs4Rec police)
+{
+    Nfs4Rec point = w.rec(police.u(0x774));
+    police.b(0x6c4) &= 0xef;
+    police.i(0x6ec) = 0;
+    nfs4AiPoliceSpotClear(w, police);
+    const int kind = point.b(0);
+    if ((kind == 6 || kind == 7 || kind == 8) && police.u(0x5b4) != 0 && !(police.b(0x6c4) & 0x80)) nfs4AiPoliceGiveUp(w, police);
+    if (police.u(0x5b0) != 0 && police.u(0x5b4) == 0) police.u(0x5b0) = 0;
+    int32_t& state = police.i(0x6bc);
+    auto goHome = [&] { state = 9; nfs4AiPoliceTurnHome(w, police, false); };
+    switch (kind)
+    {
+    case 0:
+        if (!nfs4AiPoliceInZone(w, police)) { state = 1; nfs4AiPoliceTurnHome(w, police, false); }
+        else state = 4;
+        return;
+    case 1: state = 2; return;
+    case 3:
+        if (!nfs4AiPoliceInZone(w, police))
+        {
+            nfs4AiPoliceTurnHome(w, police, false);
+            state = 9;
+            police.b(0x6c4) |= 0x10;
+            police.i(0x6ec) = 1;
+        }
+        policeRadio(w, police, 1, w.addr(police));
+        return;
+    case 4:
+        policeRadio(w, police, 1, w.addr(police));
+        police.i(0x6ec) = 1;
+        if (nfs4AiPoliceInZone(w, police)) { police.b(0x6c4) &= 0xef; state = 0xa; }
+        else { police.b(0x6c4) |= 0x10; goHome(); }
+        return;
+    case 5:
+        if (policeRadio(w, police, 1, w.addr(police)) != 0) police.i(0x6ec) = 1;
+        if (nfs4AiPoliceInZone(w, police)) state = 4;
+        else goHome();
+        return;
+    case 6:
+        police.i(0x6e0) = double(police.f(0x57c)) > 0.4 ? 0 : w.tick + 0x180;
+        state = 0xb;
+        return;
+    case 7:
+    {
+        if (police.b(0x6c4) & 0x80) return;
+        const uint32_t ra = point.u(0x10);
+        police.u(0x5b0) = ra;
+        const Nfs4Rec racer = w.rec(ra);
+        const bool back = ((((racer.b(0x5a9) & 2) == 0) ? 1 : 0) ^ w.reverseRaw) != 0;
+        int slice = racer.slice() + (back ? -0x30 : 0x30);
+        if (!back) { if (slice >= w.sliceCount) slice -= w.sliceCount; }
+        else if (slice < 0) slice += w.sliceCount;
+        point.u(0) = (point.u(0) & 0xffff) | (uint32_t(slice) << 16);
+        point.u(4) = (point.u(4) & 0xffff0000u) | 0x41;
+        if (nfs4AiPoliceInZone(w, police)) state = 7;
+        else goHome();
+        return;
+    }
+    default:   // 2 and above 7
+        state = 1;
+        if ((police.u(0x5a8) & 0x200) != uint32_t(point.b(6))) nfs4AiPoliceEnterTurn(police);
+        return;
+    }
+}
+
+namespace {
+void policeChooseLane(const Nfs4AiWorld& w, Nfs4Rec car) { nfs4AiPickLane(w, car); nfs4AiLaneTarget(w, car); }
+
+// state 9 with an escort point (kind 7): the point 48 slices ahead of the escorted car, like
+void policeEscortPoint(const Nfs4AiWorld& w, Nfs4Rec police)
+{
+    Nfs4Rec point = w.rec(police.u(0x774));
+    const Nfs4Rec racer = w.rec(police.u(0x5b0));
+    const bool back = ((((racer.b(0x5a9) & 2) == 0) ? 1 : 0) ^ w.reverseRaw) != 0;
+    int slice = racer.slice() + (back ? -0x30 : 0x30);
+    if (!back) { if (slice >= w.sliceCount) slice -= w.sliceCount; }
+    else if (slice < 0) slice += w.sliceCount;
+    point.u(0) = (point.u(0) & 0xffff) | (uint32_t(slice) << 16);
+    point.u(4) = (point.u(4) & 0xffff0000u) | 0x41;
+}
+}
+
+bool nfs4AiPoliceTask(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const int gate = nfs4AiBrainGate(w, car);
+    if (gate < 0) return false;
+    if (gate == 0) return true;
+    std::memset(w.policeScratch, 0, 20);
+    car.b(0x5a9) &= 0xf3;
+    nfs4AiTurnedAround(car, w.reverse);
+    nfs4AiPoliceRacerNear(w, car);
+    car.b(0x6c5) &= 0xfb;
+    nfs4AiPoliceSpotCheck(w, car);
+    if (nfs4AiPoliceFirstCall(w, car)) nfs4AiPoliceReset(w, car);
+    int32_t& state = car.i(0x6bc);
+    const uint32_t me = w.addr(car);
+    const float cruise = fromBits(0x3f9851ec);   // 1.19
+    switch (uint32_t(state))
+    {
+    default:   // 0 and unknown
+        state = 1;
+        car.i(0x6c0) = 1;
+        [[fallthrough]];
+    case 1:   // patrol
+        nfs4AiPoliceCruiseSpeed(w, car, cruise, 0.0f);
+        nfs4AiPrepareBrainScratch(w, car);
+        nfs4AiTrafficFollow(w, car);
+        nfs4AiCollectLaneVotes(w, car);
+        policeChooseLane(w, car);
+        if (nfs4AiPoliceFindTarget(w, car)) state = 6;
+        if (nfs4AiPoliceHomeReached(w, car)) state = 4;
+        return true;
+    case 2:   // patrol in its zone
+        nfs4AiPoliceCruiseSpeed(w, car, cruise, 0.0f);
+        nfs4AiPrepareBrainScratch(w, car);
+        nfs4AiTrafficFollow(w, car);
+        nfs4AiCollectLaneVotes(w, car);
+        policeChooseLane(w, car);
+        if (nfs4AiPoliceFindTarget(w, car)) state = 6;
+        if (nfs4AiPoliceInZone(w, car)) { car.b(0x6c4) &= 0xdf; return true; }
+        if (car.b(0x6c4) & 0x20) return true;
+        nfs4AiPoliceTurnHome(w, car, false);
+        car.b(0x6c4) |= 0x20;
+        return true;
+    case 3:   // turning
+        nfs4AiPrepareBrainScratch(w, car);
+        nfs4AiPoliceCruiseSpeed(w, car, 0.0f, fromBits(0x418f0cb3));   // 17.88
+        nfs4AiWreckVotes(w, car);
+        nfs4AiHazardVotes(w, car);
+        nfs4AiClosingSpeedVotes(w, car);
+        nfs4AiCloseAheadVotes(w);
+        policeChooseLane(w, car);
+        if (nfs4AiPoliceFindTarget(w, car)) state = 6;
+        else if (!(double(car.f(0x824)) > 17.8812))
+        {
+            if (!nfs4AiSliceCanTurn(w, car.slice())) { nfs4AiPoliceRadioStatus(w, car); return true; }
+            nfs4AiPoliceTurn(car);
+            state = car.i(0x6c0);
+        }
+        nfs4AiPoliceRadioStatus(w, car);
+        return true;
+    case 4:   // to the side of the road
+        nfs4AiPrepareBrainScratch(w, car);
+        nfs4AiPoliceCruiseSpeed(w, car, 0.0f, 6.5f);
+        nfs4AiPoliceCentreVotes(w, car);
+        nfs4AiWreckVotes(w, car);
+        nfs4AiHazardVotes(w, car);
+        nfs4AiClosingSpeedVotes(w, car);
+        nfs4AiCloseAheadVotes(w);
+        policeChooseLane(w, car);
+        if (nfs4AiPoliceLaneOffRoad(w, car)) state = 5;
+        else if (nfs4AiPoliceFindTarget(w, car)) state = 6;
+        nfs4AiPoliceRadioStatus(w, car);
+        return true;
+    case 5:   // waiting at the side
+        nfs4AiPrepareBrainScratch(w, car);
+        car.desiredSpeed() = 0.0f;
+        nfs4AiRestartStopped(w, car);
+        if (w.rec(car.u(0x774)).b(0) == 5) nfs4AiPoliceTakeSpot(w, car);
+        if (nfs4AiPoliceFindTarget(w, car)) { state = 6; return true; }
+        if (!nfs4AiPoliceLaneOffRoad(w, car)) state = 4;
+        return true;
+    case 6:   // chase
+        nfs4AiPrepareBrainScratch(w, car);
+        nfs4AiPoliceTargetGeometry(w, car);
+        if (nfs4AiPoliceBustCheck(w, car))
+        {
+            state = 8;
+            nfs4AiPoliceStartBust(w, car);
+        }
+        else if (nfs4AiPoliceDropChase(w, car))
+        {
+            nfs4AiPoliceGiveUp(w, car);
+            state = 1;
+        }
+        else
+        {
+            nfs4AiPoliceTurnToTarget(w, car);
+            nfs4AiPoliceChaseSpeedHard(w, car);
+            nfs4AiNoteExcessSpeed(w, w.rec(car.u(0x5b0)));
+            nfs4AiCollectLaneVotes(w, car);
+            nfs4AiPoliceChaseLaneVotes(w, car);
+            policeChooseLane(w, car);
+            nfs4AiPoliceLongChaseRadio(w, car);
+        }
+        nfs4AiPoliceRadioStatus(w, car);
+        return true;
+    case 7:   // escort / backup
+        nfs4AiPrepareBrainScratch(w, car);
+        nfs4AiPoliceTargetGeometry(w, car);
+        nfs4AiPoliceTurnToTarget(w, car);
+        nfs4AiPoliceChaseSpeedCalm(w, car);
+        nfs4AiCollectLaneVotes(w, car);
+        policeChooseLane(w, car);
+        nfs4AiPoliceBackupUpdate(w, car, 0);
+        nfs4AiPoliceRadioStatus(w, car);
+        return true;
+    case 8:   // busting
+        car.desiredSpeed() = 0.0f;
+        nfs4AiRestartStopped(w, car);
+        if ((car.u(0x1a4) & 0xffff) == 0 && car.i(0x80) > 0x3f666666) car.b(5) = 1;
+        if (car.u(0x5b4) != 0 && w.tick > w.rec(car.u(0x5b4)).i(8)) nfs4AiPoliceBusted(w, car);
+        if (car.u(0x5b0) != 0) return true;
+        policeRadio(w, car, 0xd, me);
+        state = 1;
+        car.b(5) = 0;
+        return true;
+    case 9:   // going home
+    {
+        nfs4AiPoliceCruiseSpeed(w, car, 2.0f, 0.0f);
+        nfs4AiPrepareBrainScratch(w, car);
+        nfs4AiTrafficFollow(w, car);
+        nfs4AiCollectLaneVotes(w, car);
+        policeChooseLane(w, car);
+        const int kind = w.rec(car.u(0x774)).b(0);
+        if (kind == 7 && car.u(0x5b0) != 0)
+        {
+            policeEscortPoint(w, car);
+            nfs4AiPoliceBackupUpdate(w, car, 1);
+        }
+        else if (nfs4AiPoliceFindTarget(w, car)) { state = 6; return true; }
+        if (nfs4AiPoliceInZone(w, car))
+        {
+            car.b(0x6c4) &= 0xef;
+            car.i(0x6ec) = 1;
+            const int k = w.rec(car.u(0x774)).b(0);
+            state = k == 4 ? 0xa : k == 5 ? 4 : k == 7 ? 7 : 1;
+            policeRadio(w, car, 8, me);
+        }
+        else
+        {
+            nfs4AiPoliceTurnHome(w, car, false);
+            if (w.rec(car.u(0x774)).b(0) == 3)
+            {
+                if (nfs4AiPoliceNarrowAhead(w, car)) policeRadio(w, car, 0x1c, me);
+                else if (nfs4AiPoliceAheadOfTarget(w, car)) policeRadio(w, car, 0x1b, me);
+            }
+        }
+        nfs4AiPoliceRadioStatus(w, car);
+        return true;
+    }
+    case 0xa:   // roadblock
+        car.b(0x6c5) |= 4;
+        if (nfs4AiPoliceRoadblockInPlace(w, car))
+        {
+            car.desiredSpeed() = 0.0f;
+            nfs4AiRestartStopped(w, car);
+            nfs4AiRestartStopped(w, car);
+            policeRadio(w, car, 0x13, me);
+        }
+        else
+        {
+            nfs4AiPoliceCruiseSpeed(w, car, 0.0f, 6.5f);
+            nfs4AiPoliceTurnHome(w, car, true);
+            nfs4AiPoliceMarkZone(w, car);
+        }
+        nfs4AiPrepareBrainScratch(w, car);
+        policeChooseLane(w, car);
+        if (nfs4AiPoliceFindTarget(w, car)) state = 6;
+        nfs4AiPoliceRadioStatus(w, car);
+        return true;
+    case 0xb:   // wrecked: wait, then reset
+        if (car.u(0x5b4) != 0) nfs4AiPoliceGiveUp(w, car);
+        car.desiredSpeed() = 0.0f;
+        nfs4AiRestartStopped(w, car);
+        car.i(0x838) = 0;
+        if (car.i(0x6e0) != 0 && w.tick > car.i(0x6e0))
+        {
+            if (w.hostCall) w.hostCall(w, 0x448fc0, me, 6, 0, 0);   // reset the car
+            state = 5;
+        }
+        return true;
+    }
 }
 
 }
