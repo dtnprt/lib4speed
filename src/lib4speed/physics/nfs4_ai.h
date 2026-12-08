@@ -130,8 +130,9 @@ float nfs4AiLateralSpeedAhead(const Nfs4AiWorld& w, Nfs4Rec car);           // v
 void nfs4AiFastMotion(const Nfs4AiWorld& w, Nfs4Rec car);                    // the fast mode: forces along the road
 void nfs4AiNormalMotion(const Nfs4AiWorld& w, Nfs4Rec car);                  // the normal mode: local forces and yaw
 void nfs4AiSlipMotion(const Nfs4AiWorld& w, Nfs4Rec car);                    // the normal mode with slip angle forces
+void nfs4AiAirborneDamping(Nfs4Rec car);                                      // lateral speed and yaw damped in the road frame
 void nfs4AiRollOut(const Nfs4AiWorld& w, Nfs4Rec car);                       // a wrecked car rolls to a stop
-/* picks the motion mode and integrates; false: a part not ported yet (tipped car) would run */
+/* picks the motion mode and integrates */
 bool nfs4AiDispatchMotionMode(const Nfs4AiWorld& w, Nfs4Rec car);
 bool nfs4AiHeadingError(const Nfs4AiWorld& w, Nfs4Rec car);                   // heading, target direction, their difference
 

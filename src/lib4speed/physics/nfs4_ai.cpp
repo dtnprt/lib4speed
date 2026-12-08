@@ -839,6 +839,29 @@ void nfs4AiSlipMotion(const Nfs4AiWorld& w, Nfs4Rec car)
     aa[0] = 0; aa[1] = yawAcc; aa[2] = 0;
 }
 
+void nfs4AiAirborneDamping(Nfs4Rec car)
+{
+    // airborne or tipped AI car: velocity across the road and spin about the road's up axis fade out (when the road frame
+    // is level enough and the car not wrecked); the factor car+0x2c is the road frame's forward z
+    if (car.i(0xdc) > 0x3e4ccccd || !(double(car.f(0xb4)) >= 0.5) || car.w(0x1a4) != 0) return;
+    float lin = float(double(car.f(0x2c)) * 0.95);
+    float ang = car.f(0x2c);
+    if (car.b(5) != 0)
+    {
+        lin = float(double(lin) * 0.5);
+        ang = float(double(ang) * double(0.5f));
+    }
+    const float* road = car.v(0xa4);
+    float l[3];
+    toLocal(car.velocity(), road, l);
+    l[0] = float(double(l[0]) * double(lin));
+    l[2] = float(double(l[2]) * double(lin));
+    vecMat(l, road, car.velocity());
+    toLocal(car.angularVelocity(), road, l);
+    l[1] = float(double(l[1]) * double(ang));
+    vecMat(l, road, car.angularVelocity());
+}
+
 void nfs4AiRollOut(const Nfs4AiWorld& w, Nfs4Rec car)
 {
     (void)w;
@@ -869,7 +892,7 @@ void nfs4AiRollOut(const Nfs4AiWorld& w, Nfs4Rec car)
 bool nfs4AiDispatchMotionMode(const Nfs4AiWorld& w, Nfs4Rec car)
 {
     if (car.w(0x1a4) != 0) return true;
-    if (car.i(0x44) < 0x3e99999a) return false;   // tipped (up.y < 0.3): the shared tumble step (not ported)
+    if (car.i(0x44) < 0x3e99999a) { nfs4AiAirborneDamping(car); return true; }   // tipped (up.y < 0.3)
     if (car.b(0x46f) != 0)
     {   // wrecked
         nfs4AiRollOut(w, car);
@@ -920,7 +943,16 @@ bool nfs4AiStep(const Nfs4AiWorld& w, Nfs4Rec car)
     *w.g.substeps = 1;
     *w.g.dt = float(1.0 / 32.0);
     if (car.aiFlags() & 4) return true;
-    if (car.b(5) != 0 || !(double(car.f(0x80)) >= 0.9)) return false;   // in the air or tipped: the shared tumble step (not ported)
+    // (the original first asks whether to skip this tick at rate 32: never)
+    if (car.b(5) != 0 || !(double(car.f(0x80)) >= 0.9))
+    {   // in the air or tipped: no forces, the engine winds down, damping in the road frame
+        car.i(0x4e4) = car.i(0x500) = car.i(0x510) = car.i(0x514) = car.i(0x4ec) = 0;
+        const int32_t idle = w.rec(car.perfAddress()).i(0x174);
+        if (idle + 500 < car.i(0x4e0)) car.i(0x4e0) -= 500;
+        else car.i(0x4e0) = idle;
+        nfs4AiAirborneDamping(car);
+        return true;
+    }
     car.i(0x2cc) = car.i(0x4ec) = car.i(0x4e4) = car.i(0x510) = car.i(0x514) = 0;
     if (!w.raceRunning)
     {
