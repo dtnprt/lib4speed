@@ -2713,7 +2713,7 @@ void nfs4AiPoliceSpawn(const Nfs4AiWorld& w, Nfs4Rec car)
         const float own = w.rec(car.u(0x474)).f(0x180);
         car.f(0x6e4) = double(top) <= double(own) ? top : own;
     }
-    if (w.policeCount - 1 == car.i(0x6c8) && w.radioEvent) w.radioEvent(w, car, 0x17);
+    if (w.policeCount - 1 == car.i(0x6c8) && w.hostCall) w.hostCall(w, 0x409600, w.addr(car), 0x17, w.addr(car));
 }
 
 int nfs4AiSpawnReady(const Nfs4AiWorld& w, Nfs4Rec car)
@@ -2721,5 +2721,207 @@ int nfs4AiSpawnReady(const Nfs4AiWorld& w, Nfs4Rec car)
     if (car.b(0x1f8) & 0x10) return nfs4AiTrafficMayReturn(w, car) ? 1 : 0;
     return (car.b(0x1f8) & 0x20) ? 1 : 0;
 }
+
+
+// the police task's parts
+
+bool nfs4AiPoliceFirstCall(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    Nfs4Rec point = w.rec(car.u(0x774));
+    if (point.b(1) != 0) return false;
+    point.b(1) = 1;
+    return true;
+}
+
+void nfs4AiPoliceRacerNear(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const int s = car.slice();
+    car.b(0x6c5) &= 0xfd;
+    for (int k = 0; k < w.racers; ++k)
+    {
+        const Nfs4Rec r = w.rec(w.racerCars[k]);
+        if ((r.b(0x1f8) & 1) && (r.i(0x2ac) == 3 || r.i(0x2ac) == 4)) continue;   // finished
+        int d = nfs4AiSliceDelta(w, r.slice(), s);
+        if (d <= 0) d = -d;
+        if (d < 0x41) car.b(0x6c5) |= 2;
+    }
+}
+
+namespace {
+uint8_t* policeSpot(const Nfs4AiWorld& w, Nfs4Rec car) { return const_cast<uint8_t*>(w.wrecks) + 0x50 * size_t(car.i(0x6c8)); }
+int32_t spotI(const uint8_t* p, uint32_t o) { int32_t v; std::memcpy(&v, p + o, 4); return v; }
+}
+
+void nfs4AiPoliceSpotClear(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if (spotI(policeSpot(w, car), 0) == 0) return;
+    car.b(0x6c5) &= 0xf7;
+    if (w.hostCall) w.hostCall(w, 0x526d90, car.u(0x6c8), 0, 0);
+    if (w.addr(car) == w.viewCar && w.hostCall) w.hostCall(w, 0x42f150, 0x11, 0, 0);
+}
+
+void nfs4AiPoliceStandDown(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    car.i(0x5b4) = 0;
+    car.i(0x5b0) = 0;
+    car.w(0x6c4) &= 0xf31f;
+    car.b(0x5a9) &= 0xc3;
+    car.b(0x6c4) &= 0xef;
+    car.i(0x6ec) = 0;
+    nfs4AiPoliceSpotClear(w, car);
+}
+
+void nfs4AiPoliceSpotCheck(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const uint8_t* spot = policeSpot(w, car);
+    if (spotI(spot, 0) == 0) return;
+    const int at = spotI(spot, 0x34);
+    int d = nfs4AiSliceDelta(w, at, car.slice());
+    if ((d > 0 ? d : -d) > 0x27) { nfs4AiPoliceSpotClear(w, car); return; }
+    for (int k = 0; k < w.racers; ++k)
+    {
+        d = nfs4AiSliceDelta(w, at, w.rec(w.racerCars[k]).slice());
+        if ((d > 0 ? d : -d) >= 0x82) continue;
+        if (w.reverseRaw != 0) d = -d;
+        if (d < 0 && d > -0x27 && w.hostCall) w.hostCall(w, 0x409600, w.addr(car), 0x11, w.racerCars[k]);
+    }
+}
+
+void nfs4AiPoliceTurn(Nfs4Rec car)
+{
+    car.b(0x5a9) ^= 2;
+    car.b(0x5a9) |= 0x10;
+}
+
+void nfs4AiPoliceEnterTurn(Nfs4Rec car)
+{
+    car.i(0x6c0) = car.i(0x6bc);
+    car.i(0x6bc) = 3;
+}
+
+bool nfs4AiPoliceHeadsAway(const Nfs4AiWorld& w, Nfs4Rec car, int slice)
+{
+    const int ahead = nfs4AiSliceDelta(w, slice, car.slice()) >= 0 ? 1 : 0;
+    if ((ahead ^ w.reverseRaw) != 0) return (car.b(0x5a9) & 2) != 0;
+    return (car.b(0x5a9) & 2) == 0;
+}
+
+void nfs4AiPoliceTurnHome(const Nfs4AiWorld& w, Nfs4Rec car, bool now)
+{
+    const int home = w.rec(car.u(0x774)).i(0) >> 16;
+    if (!nfs4AiPoliceHeadsAway(w, car, home)) return;
+    if (!nfs4AiSliceCanTurn(w, car.slice())) return;
+    if (now) nfs4AiPoliceTurn(car);
+    else nfs4AiPoliceEnterTurn(car);
+}
+
+void nfs4AiPoliceCentreVotes(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const int s = car.slice();
+    const int lane = car.i(0x5c4);
+    if (6 - lanesLeft(w, s) > lane || lanesRight(w, s) + 7 < lane) w.brainI(0x9c) += 100;
+    else if (lane < 7) w.brainI(0x98) += 100;
+    else w.brainI(0xa0) += 100;
+}
+
+bool nfs4AiSliceBetween(const Nfs4AiWorld& w, int slice, int from, int count)
+{
+    const int n = w.sliceCount;
+    int to = from + count;
+    if (count >= 0) { if (to >= n) to -= n; }
+    else if (to < 0) to += n;
+    if (to < from)
+        return !(slice < from && slice > to);
+    return slice >= from && slice <= to;
+}
+
+bool nfs4AiPoliceInZone(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const Nfs4Rec point = w.rec(car.u(0x774));
+    int32_t range; std::memcpy(&range, point.r + 2, 4);
+    return nfs4AiSliceBetween(w, car.slice(), point.i(0) >> 16, range >> 16);
+}
+
+void nfs4AiPoliceMarkZone(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if (nfs4AiPoliceInZone(w, car)) car.b(0x5a9) |= 8;
+}
+
+bool nfs4AiPoliceHomeReached(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if (car.u(0x774) == 0) return false;
+    if (w.rec(car.u(0x774)).b(0) != 0) return false;
+    return nfs4AiPoliceInZone(w, car);
+}
+
+bool nfs4AiSliceCanTurn(const Nfs4AiWorld& w, int slice)
+{
+    if (nfs4AiLaneGapNear(w, slice)) return false;
+    return (reinterpret_cast<const uint8_t*>(w.sliceInfo + slice)[1] & 2) == 0;
+}
+
+bool nfs4AiPursuable(const Nfs4AiWorld& w, Nfs4Rec racer)
+{
+    if ((racer.b(0x1f8) & 1) == 0) return false;
+    if (racer.i(0x2ac) == 3 || racer.i(0x2ac) == 4) return false;
+    if (racer.u(0x5b4) == 0) return false;
+    const Nfs4Rec rec = w.rec(racer.u(0x5b4));
+    if (w.tick <= rec.i(0x38)) return false;
+    return rec.i(0x2c) > 0x40000000 || rec.i(0x30) != 0 || rec.i(0x24) != 0;
+}
+
+void nfs4AiPoliceCalmer(Nfs4Rec car) { if (car.i(0x6d0) > 0) --car.i(0x6d0); }
+void nfs4AiPoliceAngrier(Nfs4Rec car) { if (car.u(0x6d0) < 8) ++car.i(0x6d0); }
+
+void nfs4AiNoteExcessSpeed(const Nfs4AiWorld& w, Nfs4Rec racer)
+{
+    if (racer.r == w.mem) return;
+    const float over = float(double(racer.f(0x824)) - double(nfs4AiSectionSpeed(w, racer.slice())));
+    Nfs4Rec rec = w.rec(racer.u(0x5b4));
+    if (!(double(rec.f(0x2c)) >= double(over))) rec.f(0x2c) = over;
+}
+
+void nfs4AiPoliceLeaveChase(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if (car.u(0x5b4) == 0) return;
+    Nfs4Rec rec = w.rec(car.u(0x5b4));
+    int found = 8;
+    for (int k = 0; k < rec.i(0x3c); ++k)
+    {
+        if (found == 8) { if (rec.u(0x40 + 4 * uint32_t(k)) == w.addr(car)) found = k; }
+        else rec.u(0x3c + 4 * uint32_t(k)) = rec.u(0x40 + 4 * uint32_t(k));
+    }
+    --rec.i(0x3c);
+    rec.u(0x40 + 4 * uint32_t(rec.i(0x3c))) = 0;
+}
+
+void nfs4AiPoliceRelease(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const uint32_t ra = car.u(0x5b4);
+    if (car.u(0x5b0) != 0 && ra != 0)
+    {
+        nfs4AiPoliceLeaveChase(w, car);
+        Nfs4Rec rec = w.rec(ra);
+        if (rec.i(0x3c) == 0)
+        {
+            ++rec.i(0x28);
+            const int top = truncInt(double(w.rec(w.rec(car.u(0x5b0)).u(0x5b4)).f(0x2c)));
+            rec.i(0x18) = top >= rec.i(0x18) ? top : rec.i(0x18);
+            rec.i(0) = 0;
+            rec.i(0x64) = 0;
+        }
+    }
+    nfs4AiPoliceStandDown(w, car);
+}
+
+void nfs4AiPoliceGiveUp(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if (car.u(0x5b4) == 0) return;
+    if (w.hostCall) w.hostCall(w, 0x409600, w.addr(car), 7, w.addr(car));
+    nfs4AiPoliceRelease(w, car);
+    nfs4AiPoliceAngrier(car);
+}
+
+void nfs4AiClearContact(Nfs4Rec car) { car.i(0x930) = 0; car.i(0x934) = 0; }
 
 }
