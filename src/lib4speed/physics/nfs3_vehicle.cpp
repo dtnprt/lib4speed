@@ -53,7 +53,7 @@ bool Nfs3Vehicle::init(const CarSpec& spec, const Road* road, const glm::vec3& g
 void Nfs3Vehicle::respawn()
 {
     m_quadCursor = {};
-    if (m_road && !m_road->empty())
+    if (m_road && !m_road->empty() && !m_keepPlace)
     {
         const RoadSample s = m_road->query(m_pos, m_hint);
         m_hint = s.index;
@@ -83,6 +83,17 @@ void Nfs3Vehicle::respawn()
     m_ticks = 0;
     m_lap = m_lapBack = 0; m_prevSlice = -1; m_finished = false;
     m_axVis = m_ayVis = 0;
+}
+
+void Nfs3Vehicle::placeGame(const glm::vec3& groundG, const glm::vec3& forwardG, const glm::vec3& upG)
+{
+    m_pos = toGame(groundG);
+    m_forward = glm::normalize(toGame(forwardG));
+    m_up = glm::normalize(toGame(upG));
+    if (m_road && !m_road->empty()) m_hint = m_road->query(m_pos, m_hint).index;
+    m_keepPlace = true;
+    respawn();
+    m_keepPlace = false;
 }
 
 glm::vec3 Nfs3Vehicle::velocity() const

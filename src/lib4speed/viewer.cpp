@@ -16,6 +16,7 @@
 #include "knock.h"
 #include "physics/nfs3_vehicle.h"
 #include "physics/ai_world.h"
+#include "physics/nfs4_ai_race.h"
 #include "physics/original_data.h"
 #include "vehicle.h"
 
@@ -504,6 +505,8 @@ int main(int argc, char* argv[])
     std::vector<std::unique_ptr<Nfs3Vehicle>> opps;   // the opponents' physics (scene.cars[1 + i])
     physics::AiWorld aiWorld;            // the ported AI of the original drives the opponents (L4S_STANDIN=1: the old stand-in autopilot)
     bool useAi = false;
+    physics::Nfs4AiRace nfs4Ai;          // NFS4 tracks: the ported NFS4 AI (brain, motion)
+    bool useNfs4Ai = false;
     std::vector<float> oppWheelSpin;
     std::vector<int> progLast;           // race progress in road points: [0] the player, [1 + i] opponent i (unwrapped index)
     std::vector<double> progTotal;
@@ -570,8 +573,13 @@ int main(int argc, char* argv[])
                 std::string aiError;
                 const std::string folder = std::filesystem::path(trackDir).filename().string();
                 const int trackNumber = folder.size() > 3 ? int(std::strtol(folder.c_str() + 3, nullptr, 16)) : 0;
-                useAi = aiWorld.init(trackDir, trackNumber, false, aiError);
-                if (!useAi) std::fprintf(stderr, "AI not available (%s): stand-in opponents\n", aiError.c_str());
+                if (nfs4)
+                {
+                    useNfs4Ai = nfs4Ai.init(trackDir, false, 1, aiError);
+                    if (useNfs4Ai) { nfs4Ai.setLaps(maxLaps); nfs4Ai.addCar(&vehicle, spec, false, 0); }
+                }
+                else useAi = aiWorld.init(trackDir, trackNumber, false, aiError);
+                if (!useAi && !useNfs4Ai) std::fprintf(stderr, "AI not available (%s): stand-in opponents\n", aiError.c_str());
                 else { aiWorld.addCar(&vehicle, spec, false, 0); aiWorld.setLaps(maxLaps); }
             }
             for (size_t i = 1; i < scene.cars.size(); ++i)   // the opponents on a grid ahead of the player, two abreast
@@ -588,6 +596,7 @@ int main(int argc, char* argv[])
                 ov->setWeather(getenv("L4S_WEATHER") ? std::atoi(getenv("L4S_WEATHER")) : weather < 0 ? trackWeatherType(trackDir) : weather);
                 ov->setEarlierCars(earlier);
                 earlier.push_back(ov.get());
+                if (useNfs4Ai) nfs4Ai.addCar(ov.get(), os, true, int(i));
                 if (useAi)
                 {
                     static const std::vector<int> drivers = [raceSeed] {   // the game's pick from its race seed (L4S_RACE_SEED=1233 gives 5 1 4 6 0 3 2)
@@ -607,6 +616,7 @@ int main(int argc, char* argv[])
                 for (uint32_t r : oc.tailGlowRanges) backend->setRangeEnabled(r, false);
             }
             if (useAi) aiWorld.placeOnGrid();   // the start grid of the original : every third slice, alternating columns
+            if (useNfs4Ai) nfs4Ai.placeOnGrid();
             driveMode = true;
             camDir = road.point(0).forward;
             vehicle.setWeather(getenv("L4S_WEATHER") ? std::atoi(getenv("L4S_WEATHER")) : weather < 0 ? trackWeatherType(trackDir) : weather);
@@ -891,7 +901,9 @@ int main(int argc, char* argv[])
                 static std::vector<float> stuckT;
                 if (stuckT.size() < opps.size()) stuckT.assign(opps.size(), 0.f);
                 VehicleInput oin;
-                if (useAi)
+                if (useNfs4Ai)
+                    nfs4Ai.setRaceStarted(raceRunning || SDL_getenv("L4S_OPP_GO"));
+                else if (useAi)
                     aiWorld.setRaceStarted(raceRunning || SDL_getenv("L4S_OPP_GO"));   // the AI drives (its brain and dynamics run in the cars' ticks)
                 else
                 {
@@ -999,6 +1011,7 @@ int main(int argc, char* argv[])
                 hd.racers = int(all.size()); hd.position = 1;
                 for (size_t k = 1; k < all.size(); ++k) if (progTotal[k] > progTotal[0]) ++hd.position;
                 if (useAi && aiWorld.rank(0) > 0) hd.position = aiWorld.rank(0);   // the original's ranking (finished racers first, then progress)
+                if (useNfs4Ai && nfs4Ai.rank(0) > 0) hd.position = nfs4Ai.rank(0);   // the original's ranking (finished racers first, then progress)
             }
             hd.lap = std::min(lapNumber, maxLaps); hd.laps = maxLaps; hd.bestLap = bestLap;
             hd.lapTime = raceRunning ? virtualTime - lapStart : 0.f;

@@ -27,6 +27,8 @@ class Nfs3Vehicle {
 public:
     bool init(const CarSpec& spec, const Road* road, const glm::vec3& groundPosition, const glm::vec3& forward, const Ground* ground);
     void respawn();
+    /* puts the car at a ground point with a heading, in the original's (game) coordinates, without snapping it to the road centre */
+    void placeGame(const glm::vec3& groundG, const glm::vec3& forwardG, const glm::vec3& upG);
     void setManualGearbox(bool manual) { m_manual = manual; }   // before init()
     bool manualGearbox() const { return m_manual; }
     void setTrackQuads(const TrackQuads* quads) { m_quads = quads; m_quadCursor = {}; }   // the walls: edges of the road polygons
@@ -189,6 +191,7 @@ private:
     std::vector<ParticleEmit> m_emits;
     int m_wheelType[4] = {-1, -1, -1, -1};   // surface type under each wheel from the queries (-1: none yet, the car's own type counts)
     uint16_t m_airCounter = 0;             // car+0x164: 0 = on the ground, counts the ticks in the air
+    bool m_keepPlace = false;   // respawn keeps m_pos (placeGame)
     float m_axes[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};   // car+0xc0: the integrated body orientation (state)
     float m_rotAccum = 0.f;                          // car+0x94: accumulated rotation since the last orthonormalisation
     int m_rotCounter = 64;                           // car+0x8c

@@ -1,0 +1,471 @@
+#include "nfs4_ai_race.h"
+#include "nfs3_vehicle.h"
+
+#include <glm/glm.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+
+namespace lib4speed::physics {
+
+namespace {
+constexpr uint32_t kCar = 0xad4, kPerf = 0x400, kDriver = 0x100, kWait = 0x68;
+constexpr size_t kMaxCars = 8;
+constexpr uint32_t kNfs3Record = 0x9ac;   // the NFS III car record the vehicle fills (writeAiRecord / readAiResult)
+
+bool readFile(const std::filesystem::path& path, std::vector<uint8_t>& out)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return true;
+}
+
+std::filesystem::path findFile(const std::filesystem::path& folder, const std::string& name)
+{   // the game's files are upper case, copies may be lower case
+    std::error_code ec;
+    for (const auto& e : std::filesystem::directory_iterator(folder, ec))
+    {
+        std::string n = e.path().filename().string(), u = name;
+        for (char& c : n) c = char(std::tolower(static_cast<unsigned char>(c)));
+        for (char& c : u) c = char(std::tolower(static_cast<unsigned char>(c)));
+        if (n == u) return e.path();
+    }
+    return {};
+}
+
+/* the track number of the original (its order of the track folders) */
+int trackNumber(const std::string& folder)
+{
+    static const char* const names[] = {"hills", "germany", "coastal", "park", "france", "uk", "snowy", "gt1", "gt2", "gt3",
+                                        "hometown", "redrock", "atlantic", "rockypas", "country", "lostcany", "aquatica", "summit", "empire"};
+    std::string f = folder;
+    for (char& c : f) c = char(std::tolower(static_cast<unsigned char>(c)));
+    for (int i = 0; i < 19; ++i)
+        if (f == names[i]) return i;
+    return 0;
+}
+
+inline float fromBits(uint32_t b) { float f; std::memcpy(&f, &b, 4); return f; }
+inline float dot3(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+void normalise(float* v) { const float l = std::sqrt(dot3(v, v)); if (l > 0.f) for (int k = 0; k < 3; ++k) v[k] /= l; }
+/* the lateral offset of a lane's middle, kept margin m inside the road's edges */
+float laneLateral(const Nfs4AiWorld& w, int lane, int s, float m)
+{
+    const uint8_t* sl = w.slices + size_t(s) * 0x54;
+    auto F = [&](uint32_t o) { float v; std::memcpy(&v, sl + o, 4); return double(v); };
+    auto I = [&](uint32_t o) { int32_t v; std::memcpy(&v, sl + o, 4); return v; };
+    const double half = double(m);
+    float t;
+    if (6 - I(0x44) == lane || I(0x48) + 7 == lane)
+    {
+        if (lane < 7) { t = float(double(lane - 6) * F(0x38)); t = float(double(t) - half); }
+        else { t = float(double(lane - 7) * F(0x3c)); t = float(double(t) + half); }
+    }
+    else if (lane < 7) { t = float(double(lane - 6) * F(0x38)); t = float(double(t) - F(0x38) * double(0.5f)); }
+    else { t = float(double(lane - 7) * F(0x3c)); t = float(F(0x3c) * double(0.5f) + double(t)); }
+    if (!(F(0x34) - half >= double(t))) t = float(F(0x34) - half);
+    if (half - F(0x30) > double(t)) t = float(half - F(0x30));
+    return t;
+}
+int headingOf(float x, float z) { return int(std::nearbyint(std::atan2(double(x), double(z)) * (1024.0 / 6.283185307179586))); }
+}
+
+uint32_t Nfs4AiRace::alloc(uint32_t bytes)
+{
+    const uint32_t at = m_used;
+    m_used += (bytes + 15) & ~15u;
+    if (m_used > m_mem.size()) { std::fprintf(stderr, "Nfs4AiRace: out of record memory\n"); std::abort(); }   // fixed size: records are referenced by address
+    return at;
+}
+
+bool Nfs4AiRace::loadExeTables(const std::string& exePath)
+{
+    std::vector<uint8_t> exe;
+    if (!readFile(exePath, exe) || exe.size() < 0x400) return false;
+    uint32_t pe; std::memcpy(&pe, exe.data() + 0x3c, 4);
+    if (pe + 0x200 > exe.size() || std::memcmp(exe.data() + pe, "PE\0\0", 4) != 0) return false;
+    uint16_t sections, optSize; std::memcpy(&sections, exe.data() + pe + 6, 2); std::memcpy(&optSize, exe.data() + pe + 20, 2);
+    uint32_t imageBase; std::memcpy(&imageBase, exe.data() + pe + 24 + 28, 4);
+    auto at = [&](uint32_t address, size_t bytes) -> const uint8_t* {   // initialised data of the image at an address
+        for (uint16_t s = 0; s < sections; ++s)
+        {
+            const uint8_t* h = exe.data() + pe + 24 + optSize + 40 * s;
+            uint32_t va, rawSize, raw; std::memcpy(&va, h + 12, 4); std::memcpy(&rawSize, h + 16, 4); std::memcpy(&raw, h + 20, 4);
+            va += imageBase;
+            if (raw != 0 && address >= va && address + bytes <= va + rawSize && raw + (address - va) + bytes <= exe.size()) return exe.data() + raw + (address - va);
+        }
+        return nullptr;
+    };
+    const uint8_t* names = at(0x598e15, 14);   // the track names: the one nfs4.exe this was taken from
+    if (!names || std::memcmp(names, "Hills\0Germany", 14) != 0) return false;
+    auto ints = [&](uint32_t a, size_t n, std::vector<int32_t>& out) { const uint8_t* p = at(a, 4 * n); if (!p) return false; out.resize(n); std::memcpy(out.data(), p, 4 * n); return true; };
+    auto floats = [&](uint32_t a, size_t n, std::vector<float>& out) { const uint8_t* p = at(a, 4 * n); if (!p) return false; out.resize(n); std::memcpy(out.data(), p, 4 * n); return true; };
+    return ints(0x5abc88, 8 * 32, m_styles) && floats(0x5ac580, 4 * 8, m_catchUp) && floats(0x5bfce0, 3 * 16, m_surfaceSpeed) && floats(0x5c0880, 3 * 16, m_surfaceGrip);
+}
+
+bool Nfs4AiRace::init(const std::string& trackFolder, bool reverse, int skill, std::string& error)
+{
+    const std::filesystem::path folder(trackFolder);
+    std::vector<uint8_t> frd;
+    const std::filesystem::path frdPath = findFile(folder, "TR.FRD");
+    if (frdPath.empty() || !readFile(frdPath, frd) || frd.size() < 0x24) { error = "no TR.FRD in " + trackFolder; return false; }
+    int32_t count; std::memcpy(&count, frd.data() + 0x20, 4);   // header: the slice count at +0x20, then the slices
+    if (count < 10 || 0x24 + size_t(count) * 0x54 > frd.size()) { error = "TR.FRD virtual road"; return false; }
+    m_slices.assign(frd.begin() + 0x24, frd.begin() + 0x24 + std::ptrdiff_t(count) * 0x54);
+    m_skill = skill;
+
+    m_mem.assign(0x40000, 0);
+    Nfs4AiWorld& w = m_w;
+    w.mem = m_mem.data();
+    w.slices = m_slices.data();
+    w.sliceCount = count;
+    w.trackId = trackNumber(folder.filename().string());
+    w.reverse = reverse;
+    w.reverseRaw = reverse ? 1 : 0;
+    // the racing line : planned speeds (byte per 2 slices), lanes (byte per slice, high nibble), floats (recomputed below)
+    const std::filesystem::path spd = findFile(folder, reverse ? "SPDRA.BIN" : "SPDFA.BIN");
+    const size_t half = size_t(count + 1) / 2, need = half + 5 * size_t(count);
+    if (!spd.empty() && readFile(spd, m_speedFile) && m_speedFile.size() >= need)
+    {
+        w.plannedSpeeds = m_speedFile.data();
+        w.racingLanes = m_speedFile.data() + half;
+        w.racingLine = reinterpret_cast<const float*>(m_speedFile.data() + half + size_t(count));   // aligned: the vector's storage
+    }
+    else std::fprintf(stderr, "Nfs4AiRace: no racing line (%s): the AI keeps lane 7 at 64 m/s\n", spd.empty() ? "file missing" : "short file");
+
+    // the shared records and globals
+    w.brain = m_mem.data() + alloc(0x140);
+    w.humanLists = m_mem.data() + alloc(0x50);
+    const uint32_t horn = alloc(24 * kMaxCars + 4);
+    w.hornLists = m_mem.data() + horn;
+    w.hornFree = reinterpret_cast<uint32_t*>(m_mem.data() + horn + 24 * kMaxCars);
+    const uint32_t block = alloc(0x110);   // step globals and the tuning
+    uint8_t* b = m_mem.data() + block;
+    w.g.dt = reinterpret_cast<float*>(b + 0x00);
+    w.g.substeps = reinterpret_cast<int32_t*>(b + 0x04);
+    w.tuning = reinterpret_cast<float*>(b + 0x08);
+    w.g.targetDirection = reinterpret_cast<float*>(b + 0xec);
+    w.g.headingError = reinterpret_cast<float*>(b + 0xf0);
+    w.g.heading = reinterpret_cast<float*>(b + 0xf4);
+    w.g.damping = reinterpret_cast<float*>(b + 0xf8);
+    w.g.accel = reinterpret_cast<float*>(b + 0xfc);
+    w.laneInverse = reinterpret_cast<float*>(m_mem.data() + alloc(4 * 80));
+    w.wrecks = m_mem.data() + alloc(8 * 0x50);
+    w.randomState = &m_random;
+    w.randomMultiplier = &m_randomMul;
+    w.randomLast = &m_randomLast;
+    m_carList.reserve(kMaxCars);
+    m_humanList.reserve(kMaxCars);
+    w.cars = m_carList.data();
+    w.humanCars = m_humanList.data();
+
+    // the tables of nfs4.exe (game folder: DATA/TRACKS/<track>/../../..)
+    std::error_code ec;
+    std::filesystem::path game = std::filesystem::canonical(frdPath, ec).parent_path().parent_path().parent_path().parent_path();   // links resolved
+    std::filesystem::path exe = findFile(game, "nfs4.exe");
+    m_fromGame = !exe.empty() && loadExeTables(exe.string());
+    if (!m_fromGame)
+    {
+        std::fprintf(stderr, "Nfs4AiRace: nfs4.exe not found or not recognised in %s: neutral driver styles and surface factors\n", game.string().c_str());
+        m_styles.assign(8 * 32, 0);
+        for (int d = 0; d < 32; ++d) { m_styles[size_t(8 * d)] = 1; m_styles[size_t(8 * d + 1)] = 1; m_styles[size_t(8 * d + 2)] = 1; }
+        m_catchUp.assign(4 * 8, 0.f);
+        m_surfaceSpeed.assign(3 * 16, 1.f);
+        m_surfaceGrip.assign(3 * 16, 1.f);
+    }
+    w.driverStyles = m_styles.data();
+    w.styleMin = 0; w.styleMax = 2;
+    w.catchUp = m_catchUp.data() + 4 * 3;   // difficulty row 3 (of a single race)
+    w.surfaceSpeed = m_surfaceSpeed.data();
+    w.surfaceGrip = m_surfaceGrip.data();
+    w.skill = skill;
+    w.blockMode = skill;   // the same global
+    w.gameMode = 0;
+    w.gameType = 0;
+    w.ranking = true;
+    initGlobals();
+    return true;
+}
+
+void Nfs4AiRace::initGlobals()
+{
+    Nfs4AiWorld& w = m_w;
+    // the step globals and the AI dynamics tuning (immediates of the original's code)
+    static const struct { uint32_t off, bits; } tuning[] = {
+        {0x00, 0x00000000}, {0x04, 0x00000000}, {0x08, 0x40400000}, {0x0c, 0x40a00000},
+        {0x10, 0x42000000}, {0x14, 0x42180000}, {0x18, 0x40800000}, {0x1c, 0x40200000},
+        {0x20, 0x3f4ccccd}, {0x24, 0x3f4ccccd}, {0x28, 0x40a00000}, {0x2c, 0x41b2cfdf},
+        {0x30, 0x3e041893}, {0x34, 0x3c449ba6}, {0x3c, 0x42000000}, {0x40, 0x43700000},
+        {0x44, 0x41e00000}, {0x48, 0x40800000}, {0x4c, 0x40c00000}, {0x50, 0x40000000},
+        {0x54, 0x40a00000}, {0x5c, 0x3e19999a}, {0x60, 0x3da3d70a}, {0x68, 0x41800000},
+        {0x6c, 0x42180000}, {0x70, 0x40400000}, {0x74, 0x40200000}, {0x78, 0x3fcccccd},
+        {0x7c, 0x3f4ccccd}, {0x80, 0x41200000}, {0x88, 0x3c23d70a}, {0x8c, 0x3ca3d70a},
+        {0x94, 0x42000000}, {0x98, 0x42200000}, {0x9c, 0x40c00000}, {0xa0, 0x40400000},
+        {0xa4, 0x40400000}, {0xa8, 0x3f800000}, {0xac, 0x41200000}, {0xb4, 0x3e4ccccd},
+        {0xb8, 0x3d23d70a}, {0xc0, 0x42000000}, {0xc4, 0x41200000}, {0xc8, 0x40a00000},
+        {0xcc, 0x40400000}, {0xd0, 0x40400000}, {0xd4, 0x3e4ccccd}, {0xd8, 0x3f800000},
+        {0xe0, 0x3e4ccccd}, {0xe4, 0x3d23d70a}, {0xe8, 0x00000000},
+    };
+    for (const auto& t : tuning) std::memcpy(reinterpret_cast<uint8_t*>(w.g.dt) + t.off, &t.bits, 4);
+    // the race's speed scale by the skill, the lane widths 1 / (n / 4 m), the top planned speed, the side rule
+    float scale = 1.0f;
+    switch (m_skill) { case 0: scale = fromBits(0x3f547ae1); break; case 1: scale = fromBits(0x3f6147ae); break; case 2: scale = fromBits(0x3f733333); break; default: break; }
+    w.trackSpeedScale = scale;
+    float* inv = const_cast<float*>(w.laneInverse);
+    inv[0] = 0.f;
+    for (int n = 1; n < 80; ++n) inv[n] = float(1.0 / (double(n) * double(0.25f)));
+    float top = 0.f;
+    for (int s = 0; s < w.sliceCount; ++s) top = std::max(top, nfs4AiPlannedSpeed(w, s));
+    w.brainF(0x138) = top;
+    w.sideRuleOff = w.trackId == 7 || w.trackId == 8 || w.trackId == 9;   // the GT tracks
+    w.sideRule = w.trackId == 0 || w.trackId == 5 ? -1 : 1;              // the Scottish and English tracks keep left
+    // the racing line's lateral offsets from its lanes (with a margin of 2 m)
+    if (w.racingLine)
+    {
+        float* line = const_cast<float*>(w.racingLine);
+        for (int s = 0; s < w.sliceCount; ++s) line[s] = laneLateral(w, w.racingLanes[s] >> 4, s, 2.0f);
+    }
+}
+
+void Nfs4AiRace::addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, int driver)
+{
+    if (m_cars.size() >= kMaxCars || m_mem.empty()) return;
+    Car c{vehicle, computer, alloc(kCar), alloc(kPerf), alloc(kDriver), alloc(kWait)};
+    const size_t slot = m_cars.size();
+    c.grid = int(slot);
+    Nfs4Rec r = rec(c.rec), p = rec(c.perf), d = rec(c.driver);
+    // the performance block (carp.txt)
+    p.i(0xc) = spec.gearCount;
+    p.i(0x14) = spec.shiftDelayTicks;
+    for (size_t g = 0; g < 8 && g < spec.velocityToRpm.size(); ++g) p.f(0x98 + 4 * uint32_t(g)) = float(spec.velocityToRpm[g]);
+    p.i(0x174) = int(spec.minRpm);
+    p.i(0x178) = int(spec.redlineRpm);
+    p.f(0x180) = float(spec.maxSpeed);
+    p.f(0x184) = float(spec.frontDriveRatio);
+    p.f(0x18c) = float(spec.brakeDecel);
+    p.f(0x1fc) = float(spec.lateralGripMultiplier);
+    auto item = [&](int n, float dflt) { const auto it = spec.raw.find(n); return it != spec.raw.end() && !it->second.empty() ? float(it->second[0]) : dflt; };
+    p.f(0x200) = item(80, 1.0f);    // understeer gradient
+    p.f(0x20c) = item(33, 0.5f);    // g transfer factor
+    p.f(0x210) = float(spec.turningCircleRadius);
+    for (int it = 67, k = 0; it <= 74; ++it)   // AI ACC0..7
+    {
+        const auto e = spec.raw.find(it);
+        for (size_t n = 0; e != spec.raw.end() && n < e->second.size() && k < 112; ++n, ++k) p.f(0x2a4 + 4 * uint32_t(k)) = float(e->second[n]);
+    }
+    d.i(0x6c) = std::max(0, std::min(driver, 31));
+    // the car record as the race setup leaves it (values of a race of the original)
+    r.i(0) = int(slot);
+    r.b(4) = 1;
+    r.b(6) = 1;
+    r.f(0x20) = float(spec.mass);
+    r.f(0x24) = float(1.0 / spec.mass);
+    r.f(0x2c) = 0.98f;
+    r.f(0x80) = 1.f;
+    for (int k = 0; k < 3; ++k) r.f(0x90 + 4 * uint32_t(k)) = float(spec.halfSize[k]);
+    r.i(0x1d8) = computer ? 1 : 13;
+    r.i(0x1e8) = int(slot);
+    r.i(0x1f4) = c.grid;
+    r.u(0x1f8) = computer ? 0x0b : 0x05;
+    r.u(0x218) = c.driver;
+    r.i(0x210) = 256;
+    r.i(0x2a4) = int(slot) + 1;
+    r.u(0x474) = c.perf;
+    r.i(0x4e0) = int(spec.minRpm);
+    r.u(0x5a8) = 0x10000;
+    r.u(0x5b4) = c.wait;
+    r.f(0x81c) = 1.f;
+    m_cars.push_back(c);
+    m_carList.push_back(c.rec);
+    if (!computer) m_humanList.push_back(c.rec);
+    m_w.cars = m_carList.data();
+    m_w.carCount = m_w.racers = m_w.carsInRace = int(m_carList.size());
+    m_w.humanCars = m_humanList.data();
+    m_w.humanCount = int(m_humanList.size());
+    m_w.lapCount = m_laps;
+    if (!m_humanList.empty()) m_w.leader = m_w.startFollowTarget = m_humanList.front();
+    vehicle->setComputer(computer);
+    if (computer) vehicle->setForceStep([this, slot] { forceStep(slot); });
+    else if (slot == 0) vehicle->setBeforeTick([this] { tick(); });
+}
+
+void Nfs4AiRace::placeOnGrid()
+{
+    const int n = m_w.sliceCount, count = int(m_cars.size());
+    if (n < 4 * count) return;
+    for (int k = 0; k < count; ++k)
+    {   // grid position g: 0 at the front; the computer cars in slot order, the player last
+        const int g = k == 0 ? count - 1 : k - 1;
+        const int slice = ((m_w.reverse ? 1 + 2 * g : -1 - 2 * g) % n + n) % n;   // a row every 2 slices (9 m on COUNTRY), behind slice 0
+        const float* sl = reinterpret_cast<const float*>(m_slices.data() + size_t(slice) * 0x54);
+        const glm::vec3 centre(sl[0], sl[1], sl[2]), up(sl[3], sl[4], sl[5]);
+        glm::vec3 fwd(sl[6], sl[7], sl[8]), right(sl[9], sl[10], sl[11]);
+        right = glm::normalize(right);
+        if (m_w.reverse) { fwd = -fwd; right = -right; }   // and the edges swap sides
+        const float* edge = m_w.reverse ? sl + 13 : sl + 12;   // [0] left, [1] right of the driving direction
+        (void)edge;
+        // the columns: the middle of the first lane each side of the centre (at least 2.2 m out), inside the edges
+        const float wl = std::max(sl[14] * 0.5f, 2.2f), wr = std::max(sl[15] * 0.5f, 2.2f);
+        float x = (g & 1) ? wr : -wl;
+        const float halfWidth = 1.2f;
+        x = std::min(x, sl[13] - halfWidth);
+        x = std::max(x, halfWidth - sl[12]);
+        m_cars[size_t(k)].vehicle->placeGame(centre + right * x, glm::normalize(fwd), glm::normalize(up));
+        m_cars[size_t(k)].slice = -1;
+    }
+}
+
+void Nfs4AiRace::setRaceStarted(bool started)
+{
+    if (started && !m_started) m_w.raceStartTick = m_tick;
+    m_started = started;
+}
+
+int Nfs4AiRace::rank(size_t slot) const
+{
+    return slot < m_cars.size() ? *reinterpret_cast<const int32_t*>(m_mem.data() + m_cars[slot].rec + 0x2a4) : 0;
+}
+
+void Nfs4AiRace::writeRecord(Car& c)
+{
+    uint8_t t[kNfs3Record] = {};
+    c.vehicle->writeAiRecord(t);
+    Nfs4Rec r = rec(c.rec);
+    auto copy = [&](uint32_t to, uint32_t from, uint32_t n) { std::memcpy(r.r + to, t + from, n); };
+    copy(0x8, 0x98, 12);    // position
+    copy(0x14, 0xa4, 12);   // velocity
+    copy(0x34, 0xc0, 36);   // body axes (rows right, up, forward)
+    copy(0x58, 0xe4, 12);   // angular velocity
+    copy(0x80, 0x10c, 4);   // the up axis against the road's normal
+    r.b(5) = t[0x8b];       // in the air
+    uint16_t air; std::memcpy(&air, t + 0x164, 2);
+    r.w(0x1a4) = air;
+    const float* v = r.velocity();
+    r.f(0x19c) = std::sqrt(dot3(v, v));
+}
+
+void Nfs4AiRace::trackPosition(Car& c)
+{
+    Nfs4AiWorld& w = m_w;
+    Nfs4Rec r = rec(c.rec);
+    const int n = w.sliceCount;
+    const float* pos = r.position();
+    auto sv = [&](int s, uint32_t o) { return reinterpret_cast<const float*>(m_slices.data() + size_t(s) * 0x54 + o); };
+    auto ahead = [&](int s) { const float* ce = sv(s, 0); const float d[3] = {pos[0] - ce[0], pos[1] - ce[1], pos[2] - ce[2]}; return dot3(d, sv(s, 0x18)); };
+    if (c.slice < 0)
+    {   // the nearest slice
+        float best = 1e30f;
+        for (int s = 0; s < n; ++s)
+        {
+            const float* ce = sv(s, 0);
+            const float d[3] = {pos[0] - ce[0], pos[1] - ce[1], pos[2] - ce[2]};
+            if (dot3(d, d) < best) { best = dot3(d, d); c.slice = s; }
+        }
+        if (ahead(c.slice) < 0.f) c.slice = (c.slice + n - 1) % n;
+        c.lap = c.slice > n / 2 ? -1 : 0;   // on the grid behind the line: the lap starts when it is crossed
+    }
+    for (int k = 0; k < 64 && ahead((c.slice + 1) % n) >= 0.f; ++k) { c.slice = (c.slice + 1) % n; if (c.slice == 0) ++c.lap; }
+    for (int k = 0; k < 64 && ahead(c.slice) < 0.f; ++k) { if (c.slice == 0) --c.lap; c.slice = (c.slice + n - 1) % n; }
+    const int s = c.slice, s1 = (s + 1) % n;
+    r.slice() = s;
+    // the road basis under the car (0xa4 right, 0xb0 up, 0xbc forward) and the centre line point (0xc8), between the two slices
+    const float* c0 = sv(s, 0); const float* c1 = sv(s1, 0);
+    const float d01[3] = {c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2]};
+    const float rel[3] = {pos[0] - c0[0], pos[1] - c0[1], pos[2] - c0[2]};
+    const float len2 = dot3(d01, d01);
+    const float f = len2 > 0.f ? std::min(1.f, std::max(0.f, dot3(rel, d01) / len2)) : 0.f;
+    const uint32_t from[3] = {0x24, 0x0c, 0x18};
+    for (int row = 0; row < 3; ++row)
+    {
+        float* o = r.v(0xa4 + 12 * uint32_t(row));
+        for (int k = 0; k < 3; ++k) o[k] = sv(s, from[row])[k] + (sv(s1, from[row])[k] - sv(s, from[row])[k]) * f;
+        normalise(o);
+    }
+    for (int k = 0; k < 3; ++k) r.f(0xc8 + 4 * uint32_t(k)) = c0[k] + d01[k] * f;
+    const float* right = r.v(0xa4);
+    const float* fwd = r.v(0xbc);
+    // the car's half width across the road
+    r.f(0x214) = float(std::fabs(double(dot3(right, r.axes()))) * r.f(0x90) + std::fabs(double(dot3(right, r.axes() + 3))) * r.f(0x94)
+                       + std::fabs(double(dot3(right, r.axes() + 6))) * r.f(0x98));
+    // the lateral position; the lane; the headings in 1/1024 turns: the speed along the road
+    const float off[3] = {pos[0] - r.f(0xc8), pos[1] - r.f(0xcc), pos[2] - r.f(0xd0)};
+    r.lateralPosition() = dot3(right, off);
+    r.lane() = nfs4TrackLaneAt(w, s, r.lateralPosition());
+    r.i(0x208) = headingOf(r.axes()[6], r.axes()[8]);
+    r.i(0xd4) = headingOf(fwd[0], fwd[2]);
+    r.f(0x820) = dot3(r.velocity(), fwd);
+    r.trackSpeed() = std::fabs(r.f(0x820));
+    r.i(0x554) = w.reverseRaw ^ (0.f >= dot3(r.axes() + 6, sv(s, 0x18)) ? 1 : 0);
+}
+
+void Nfs4AiRace::rankCars()
+{
+    const int n = m_w.sliceCount;
+    std::vector<std::pair<int, size_t>> order;
+    for (size_t k = 0; k < m_cars.size(); ++k)
+    {
+        Car& c = m_cars[k];
+        const int progress = c.lap * n + (m_w.reverse ? n - c.slice : c.slice);
+        rec(c.rec).i(0xf4) = progress;
+        order.push_back({progress, k});
+    }
+    std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (size_t i = 0; i < order.size(); ++i) rec(m_cars[order[i].second].rec).i(0x2a4) = int(i) + 1;
+}
+
+void Nfs4AiRace::tick()
+{
+    m_tick += 2;
+    m_w.tick = m_tick;
+    m_w.raceRunning = m_started;
+    for (Car& c : m_cars) { writeRecord(c); trackPosition(c); }
+    rankCars();
+    for (Car& c : m_cars)
+        if (c.computer && !nfs4AiRacerTask(m_w, rec(c.rec)))
+        {   // a state the port does not have yet (turn round, pull over, wait, restart, reset): back to racing
+            static int told = 0;
+            if (told++ < 10) std::fprintf(stderr, "Nfs4AiRace: car %d brain state %d not ported, back to state 1\n", rec(c.rec).i(0), rec(c.rec).i(0x688));
+            rec(c.rec).i(0x688) = 1;
+        }
+    if (std::getenv("L4S_AI_TRACE") && m_tick % 64 == 0)
+    {
+        std::printf("nfs4ai t %d", m_tick);
+        for (Car& c : m_cars)
+        {
+            Nfs4Rec r = rec(c.rec);
+            const float* sl = reinterpret_cast<const float*>(m_slices.data() + size_t(r.slice()) * 0x54);
+            std::printf(" | s%d sl %d lap %d edge %.1f/%.1f v %.1f want %.1f lat %.2f->%.2f lane %d st %d rk %d", r.i(0), r.slice(), c.lap, -double(sl[12]), double(sl[13]), double(r.trackSpeed()), double(r.desiredSpeed()),
+                        double(r.lateralPosition()), double(r.lateralTarget()), r.lane(), r.i(0x688), r.i(0x2a4));
+        }
+        std::printf("\n");
+        std::fflush(stdout);
+    }
+}
+
+void Nfs4AiRace::forceStep(size_t slot)
+{
+    Car& c = m_cars[slot];
+    writeRecord(c);   // after this tick's move task
+    trackPosition(c);
+    Nfs4Rec r = rec(c.rec);
+    if (!nfs4AiStep(m_w, r))
+        for (uint32_t o : {0x14u, 0x58u}) std::memset(r.r + o, 0, 12);   // a police / special mode (not ported): no motion
+    uint8_t t[kNfs3Record] = {};
+    c.vehicle->writeAiRecord(t);
+    auto copy = [&](uint32_t to, uint32_t from, uint32_t n) { std::memcpy(t + to, r.r + from, n); };
+    copy(0xa4, 0x14, 12);    // velocity
+    copy(0xe4, 0x58, 12);    // angular velocity
+    copy(0x4ec, 0x434, 12);  // local velocity
+    copy(0x4f8, 0x440, 12);  // local angular velocity
+    copy(0x590, 0x4e0, 4);   // rpm
+    c.vehicle->readAiResult(t);
+}
+
+} // namespace lib4speed::physics

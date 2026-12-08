@@ -1846,7 +1846,7 @@ bool nfs4AiBrainRate(const Nfs4AiWorld& w, Nfs4Rec car)
 
 void nfs4AiHornQueue(const Nfs4AiWorld& w, Nfs4Rec car)
 {
-    uint32_t& slot = *reinterpret_cast<uint32_t*>(w.mem + 0x5cc5a0 + 24 * car.i(0x1e8));
+    uint32_t& slot = *reinterpret_cast<uint32_t*>(w.hornLists + 24 * car.i(0x1e8));
     const uint32_t head = slot;
     uint32_t cur = head, prev = head;
     while (cur != 0)

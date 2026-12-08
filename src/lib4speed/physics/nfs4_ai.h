@@ -117,7 +117,8 @@ struct Nfs4AiWorld
     const uint8_t* wrecks = nullptr;       // 8 records of 0x50: +0 active, +0x34 slice, +0x38 lane
     const uint8_t* props = nullptr;        // records of 0x444: +0x20 mass, +0xf8 slice, +0x1a0 lateral
     int propCount = 0;
-    uint32_t* hornFree = nullptr;          // free list of horn events; the per car lists n are in mem // race options that shrink the "human near" range (x0.9, x0.6)
+    uint32_t* hornFree = nullptr;          // free list of horn events
+    uint8_t* hornLists = nullptr;          // per car slot 24 bytes, the head of its horn event list first // race options that shrink the "human near" range (x0.9, x0.6)
     Nfs4Rec rec(uint32_t address) const { return Nfs4Rec{mem + address}; }
     int32_t& brainI(uint32_t off) const { return *reinterpret_cast<int32_t*>(brain + off); }
     float& brainF(uint32_t off) const { return *reinterpret_cast<float*>(brain + off); }
