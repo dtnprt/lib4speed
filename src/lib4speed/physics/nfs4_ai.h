@@ -71,6 +71,7 @@ struct Nfs4AiWorld
     const float* racingLine = nullptr;   // per slice: the lateral offset of the racing line; null: the centre (0)
     const uint8_t* racingLanes = nullptr; // per slice: the racing lane in the high nibble; null: lane 7 everywhere
     bool reverse = false;             // the race runs the track backwards
+    int reverseRaw = 0;               // its raw value, xor'ed with flags by some functions
     const float* surfaceGrip = nullptr;  // [grip index car+0x1d8][surface car+0xe0], rows of 3
     Nfs4AiStepGlobals g;
     const float* tuning = nullptr;    // the AI dynamics tuning block (58 floats, set at start up; offsets Nfs4AiTune)
@@ -105,7 +106,18 @@ struct Nfs4AiWorld
     const float* catchUp = nullptr;        // the catch up row of the difficulty : ahead factor, slices, behind ...
     int laps = 0;                          // above 1: the catch up factor is capped at 0.05
     int raceFlags = 0;                     // bit 0x10: no speed factors
-    const float* surfaceSpeed = nullptr;   // [grip index][surface] speed factor // race options that shrink the "human near" range (x0.9, x0.6)
+    const float* surfaceSpeed = nullptr;   // [grip index][surface] speed factor
+    bool noPassingStart = false;
+    uint32_t startFollowTarget = 0;        // the car followed in the start phase
+    int lapCount = 0;                      // the race's laps
+    int blockMode = 0;                     // who the AI blocks: 0 all when in the front half, 1 humans always, 2 humans only
+    int racers = 0;
+    const uint32_t* hazards = nullptr;     // records with +4 active, +8 position, +0xf8 slice
+    int hazardCount = 0;
+    const uint8_t* wrecks = nullptr;       // 8 records of 0x50: +0 active, +0x34 slice, +0x38 lane
+    const uint8_t* props = nullptr;        // records of 0x444: +0x20 mass, +0xf8 slice, +0x1a0 lateral
+    int propCount = 0;
+    uint32_t* hornFree = nullptr;          // free list of horn events; the per car lists n are in mem // race options that shrink the "human near" range (x0.9, x0.6)
     Nfs4Rec rec(uint32_t address) const { return Nfs4Rec{mem + address}; }
     int32_t& brainI(uint32_t off) const { return *reinterpret_cast<int32_t*>(brain + off); }
     float& brainF(uint32_t off) const { return *reinterpret_cast<float*>(brain + off); }
@@ -183,6 +195,38 @@ float nfs4AiCatchUpFactor(const Nfs4AiWorld& w, Nfs4Rec car);                  /
 float nfs4AiTrackFactor(const Nfs4AiWorld& w);
 float nfs4AiSurfaceSpeedFactor(const Nfs4AiWorld& w, Nfs4Rec car);
 void nfs4AiDesiredSpeed(const Nfs4AiWorld& w, Nfs4Rec car);                    // car+0x804 and the speed factor car+0x81c
+bool nfs4AiNearFinish(const Nfs4AiWorld& w, Nfs4Rec car, int margin);         // within the last slices of the race
+void nfs4AiStartPass(Nfs4Rec car, int tick);
+void nfs4AiPassTimer(Nfs4Rec car, int tick);
+bool nfs4AiPassing(const Nfs4AiWorld& w, Nfs4Rec car);                         // pass the car ahead; false: the original honks (not ported)
+void nfs4AiFollowAhead(const Nfs4AiWorld& w, Nfs4Rec car);                    // slow down behind the car ahead
+void nfs4AiNeighbourLaneVotes(const Nfs4AiWorld& w, Nfs4Rec car);              // lane votes against cars ahead / behind
+void nfs4AiStartFollowCheck(const Nfs4AiWorld& w, Nfs4Rec car);                // car+0x5a9 bit 0x40
+bool nfs4AiLanesHaveGap(const Nfs4AiWorld& w, int slice);                     // the slice's lane mask has a hole
+bool nfs4AiTightSpotAhead(const Nfs4AiWorld& w, Nfs4Rec car);                  // fixed track sections
+bool nfs4AiHardRoadAhead(const Nfs4AiWorld& w, Nfs4Rec car);                   // curve, narrowing or lane gap ahead
+void nfs4AiSpeedLaneVotes(const Nfs4AiWorld& w, Nfs4Rec car);                  // lane votes by the speed of the cars ahead
+void nfs4AiRacingLaneVotes(const Nfs4AiWorld& w, Nfs4Rec car);                 // vote for the racing lane 4 slices ahead
+void nfs4AiBlockVotes(const Nfs4AiWorld& w, Nfs4Rec car);                      // block cars closing in from behind
+void nfs4AiOffLineSlowdown(const Nfs4AiWorld& w, Nfs4Rec car);                 // slower when far off the racing line
+void nfs4AiSlowCarAhead(const Nfs4AiWorld& w, Nfs4Rec car);                    // car+0x5ec: slice of a slow car just ahead
+void nfs4AiRacingLineFree(const Nfs4AiWorld& w, Nfs4Rec car);                  // car+0x5a9 bit 0x80
+int nfs4AiLaneOfPoint(const Nfs4AiWorld& w, const float* pos, int slice);
+void nfs4AiHazardVotes(const Nfs4AiWorld& w, Nfs4Rec car);
+void nfs4AiWreckVotes(const Nfs4AiWorld& w, Nfs4Rec car);
+void nfs4AiPropVotes(const Nfs4AiWorld& w, Nfs4Rec car);
+void nfs4AiCloseAheadVotes(const Nfs4AiWorld& w);
+void nfs4AiBackOntoRoadVotes(const Nfs4AiWorld& w, Nfs4Rec car, int ahead);
+void nfs4AiPickLane(const Nfs4AiWorld& w, Nfs4Rec car);                        // brain+0x68 from the summed votes
+void nfs4AiLaneTarget(const Nfs4AiWorld& w, Nfs4Rec car);                      // lateral target car+0x808
+void nfs4AiRoadEdgeVotes(const Nfs4AiWorld& w, Nfs4Rec car);
+void nfs4AiClosingSpeedVotes(const Nfs4AiWorld& w, Nfs4Rec car);
+void nfs4AiLaneContinuityVotes(const Nfs4AiWorld& w, Nfs4Rec car, int ahead);  // lanes that end before the lookahead slice
+void nfs4AiCollectLaneVotes(const Nfs4AiWorld& w, Nfs4Rec car);                // all lane votes of a tick
+bool nfs4AiBrainRate(const Nfs4AiWorld& w, Nfs4Rec car);                       // thinks every 4th tick unless car+0x5a8 bit 1
+void nfs4AiHornQueue(const Nfs4AiWorld& w, Nfs4Rec car);                       // plays the due horn event: car+0x456
+int nfs4AiBrainGate(const Nfs4AiWorld& w, Nfs4Rec car);                        // 1: think, 0: not, -1: traffic spawning (not ported)
+bool nfs4AiRacerTask(const Nfs4AiWorld& w, Nfs4Rec car);                       // the racer's brain, states 0 and 1; false: not ported
 bool nfs4AiHeadingError(const Nfs4AiWorld& w, Nfs4Rec car);                   // heading, target direction, their difference
 
 /* one motion step of a computer driven car; false: a part not ported yet would run (the caller lets the original run) */

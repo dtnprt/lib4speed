@@ -1270,6 +1270,682 @@ void nfs4AiDesiredSpeed(const Nfs4AiWorld& w, Nfs4Rec car)
     if (car.b(0x5a9) & 2) car.b(0x807) ^= 0x80;
 }
 
+bool nfs4AiNearFinish(const Nfs4AiWorld& w, Nfs4Rec car, int margin)
+{
+    int limit = 0x208;
+    if (w.lapCount < 5) limit = 0x104;
+    if (w.lapCount < 2) limit = 0x41;
+    if (w.reverse) limit -= 0x21;
+    return !(18 * car.i(0x1f4) + car.i(0xf4) > limit + margin);
+}
+
+void nfs4AiStartPass(Nfs4Rec car, int tick)
+{
+    car.b(0x5a8) |= 8;
+    car.i(0x5d0) = tick + 0x40;
+    const uint32_t m = car.u(0x5f4);
+    car.i(0x5f4) = m == 0 ? 1 : m == 1 ? 2 : 0;
+}
+
+void nfs4AiPassTimer(Nfs4Rec car, int tick)
+{
+    if (!(car.b(0x5a8) & 8) || tick <= car.i(0x5d0)) return;
+    car.b(0x5a8) &= 0xf7;
+    const uint32_t m = car.u(0x5f4);
+    if (m == 1) car.i(0x5f4) = 0;
+    else if (m == 2) car.i(0x5f4) = 1;
+}
+
+bool nfs4AiPassing(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if (!w.noPassingStart && w.gameType == 0 && w.tick > 0x480 && w.tick < 0x4c0)
+    {
+        const Nfs4Rec first = w.rec(w.cars[0]);
+        if (first.b(0x455) != 0 && w.sliceCount - 3 < first.slice() && first.slice() < w.sliceCount)
+        {
+            car.i(0x690) = 50000;
+            car.u(0x5b0) = w.startFollowTarget;
+        }
+    }
+    if (!(car.b(0x1f8) & 8)) return true;
+    if (car.i(0x690) > 0) --car.i(0x690);
+    nfs4AiPassTimer(car, w.tick);
+    const uint32_t ahead = uint32_t(w.brainI(kAhead + 4));
+    if (ahead != 0 && w.brainI(kAheadDist + 4) <= 1
+        && std::fabs(double(car.f(0x804))) > double(car.trackSpeed()) + 8.9406 && !nfs4AiNearFinish(w, car, 0))
+    {
+        if (!(car.b(0x5a8) & 8)) nfs4AiStartPass(car, w.tick);
+        if (!(w.rec(ahead).b(0x1f8) & 4) || (w.tick & 0xc0)) return true;
+        return false;   // honks at the car ahead (sound events on the game's heap): the original
+    }
+    const uint32_t behind = uint32_t(w.brainI(kBehind + 4));
+    if (behind == 0 || w.brainI(kBehindDist + 4) < -2) return true;
+    const Nfs4Rec b = w.rec(behind);
+    if (!(b.b(0x1f8) & 1) || b.b(0x456) == 0 || (w.tick & 0xc0)) return true;
+    const uint32_t prod = *w.randomState * *w.randomMultiplier;
+    const uint32_t x = (prod & 0xffff00) >> 8;
+    const uint32_t idx = uint32_t(w.driverStyles[8 * w.rec(car.u(0x218)).i(0x6c) + 2]) + ((((x * 5) << 2) >> 16) & 3) - 5;
+    if (idx <= 3) return false;   // honks back at the human behind and maybe lets him pass : the original
+    *w.randomLast = prod;
+    *w.randomState = prod & 0xffff;
+    return true;
+}
+
+static int nfs4AiAggression(const Nfs4AiWorld& w, Nfs4Rec car) { return w.driverStyles[8 * w.rec(car.u(0x218)).i(0x6c) + 2]; }
+
+static int nfs4AiPairReach(Nfs4Rec a, Nfs4Rec b, double extra)
+{
+    double len = double(a.f(0x98)) + double(b.f(0x98));
+    if (extra != 0.0) len += extra;
+    return int(std::trunc(len * 0.21666666666666667));
+}
+
+void nfs4AiFollowAhead(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const uint32_t aheadAddr = uint32_t(w.brainI(kAhead + 4));
+    if (aheadAddr == 0) return;
+    const Nfs4Rec ahead = w.rec(aheadAddr);
+    if (ahead.b(0x1f8) & 0x20) return;
+    if (car.i(0x690) != 0 && car.u(0x5b0) != 0 && car.u(0x5b0) == aheadAddr) return;
+    if ((0.0f > car.f(0x820)) != (0.0f > ahead.f(0x820))) return;
+    const int dist = w.brainI(kAheadDist + 4);
+    int r1 = nfs4AiPairReach(car, ahead, 0.0);
+    if (r1 <= 1) r1 = 1;
+    if (r1 > dist) return;
+    const float closing = float(double(car.f(0x824)) - double(ahead.f(0x824)));
+    const int r2 = nfs4AiPairReach(car, ahead, double(2.5f));
+    const int style = nfs4AiAggression(w, car);
+    float& desired = car.f(0x804);
+    if (dist <= r2)
+    {
+        if (ahead.b(0x1f8) & 2) { desired = float(double(ahead.f(0x820)) * double(0.899999976f)); return; }
+        if (style < 5)
+        {
+            desired = style >= 3 ? ahead.f(0x820) : float(double(ahead.f(0x820)) * double(0.899999976f));
+            return;
+        }
+    }
+    if (!(0.0f < closing)) return;
+    float base = 20.0f;
+    switch (uint32_t(style)) { case 0: base = 32.0f; break; case 1: base = 24.0f; break; case 2: base = 20.0f; break;
+        case 3: case 4: case 5: base = 12.0f; break; default: break; }
+    const float gap = float(double(dist) * 6.0);
+    base = float(double(base) + double(closing));
+    if (gap > base) return;
+    float k = float(1.0 - double(gap) / double(base));
+    const int32_t* row = w.driverStyles + 8 * w.rec(car.u(0x218)).i(0x6c);
+    if (row[1] == 1) k = float(double(k) * 0.75);
+    if (row[1] == 0) k = float(double(k) * double(0.5f));
+    const float cut = float(double(closing) * double(k));
+    if (0.0f < desired) desired = float(double(desired) - double(cut));
+    else desired = float(double(desired) + double(cut));
+}
+
+void nfs4AiNeighbourLaneVotes(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    for (int k = 0; k < 3; ++k)
+    {
+        const uint32_t aheadAddr = uint32_t(w.brainI(kAhead + 4 * k));
+        const uint32_t behindAddr = uint32_t(w.brainI(kBehind + 4 * k));
+        if (k != 1 && behindAddr != 0)
+        {
+            const int reach = nfs4AiPairReach(car, w.rec(behindAddr), double(2.5f));
+            if (!(-w.brainI(kBehindDist + 4 * k) > reach)) { w.brainI(0xf8 + 4 * k) += -18; continue; }
+        }
+        if (aheadAddr == 0) { w.brainI(0xec + 4 * k) += 5; continue; }
+        int v = -6;
+        if (w.brainI(kAheadDist + 4 * k) < 3) v -= 6;
+        if (*reinterpret_cast<const uint16_t*>(w.brain + kAheadOwn + 2 * k) == 0) v = (v - (v >> 31)) >> 1;
+        w.brainI(0xf8 + 4 * k) += v;
+    }
+}
+
+void nfs4AiStartFollowCheck(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if (nfs4AiAggression(w, car) <= 2 || car.i(0x690) <= 0 || car.i(0x834) != 0 || car.u(0x5b0) == 0 || w.noPassingStart) return;
+    for (int k = car.i(0x834); k < 3; ++k)
+    {
+        if (uint32_t(w.brainI(kAhead + 4 * k)) != car.u(0x5b0)) continue;
+        const int d = w.brainI(kAheadDist + 4 * k);
+        if (d >= 0 && d < 6) { car.b(0x5a9) |= 0x40; return; }
+    }
+}
+
+bool nfs4AiLanesHaveGap(const Nfs4AiWorld& w, int slice)
+{
+    const uint32_t mask = uint32_t(sliceI(w, slice, 0x4c));
+    int first = -1, last = -1;
+    for (int i = 0; i < 32; ++i) if (mask & (1u << i)) { first = i; break; }
+    for (int i = 31; i >= 0; --i) if (mask & (1u << i)) { last = i; break; }
+    for (int i = first; i < last; ++i) if (!(mask & (1u << (i & 31)))) return true;
+    return false;
+}
+
+bool nfs4AiTightSpotAhead(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const int s = car.i(0xf8);
+    if (w.trackId == 15 && s >= 0x44c && s <= 0x5cd) return true;
+    if (w.trackId == 12 && ((s >= 0x320 && s <= 0x389) || (s >= 0xdb && s <= 0x152))) return true;
+    if (w.trackId == 16 && s >= 0x118 && s <= 0x17c) return true;
+    return false;
+}
+
+bool nfs4AiHardRoadAhead(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const int mine = car.i(0xf8);
+    if (car.i(0x824) < 0x418f0cb3) return false;   // below 17.9 m/s (integer compare of the float)
+    if (nfs4AiTightSpotAhead(w, car)) return true;
+    const int at = nfs4AiLookaheadSlice(w, car, 3.0f, 6, 0x15);
+    const float dot = float((double(sliceF(w, mine, 0x18)) * sliceF(w, at, 0x18) + double(sliceF(w, mine, 0x1c)) * sliceF(w, at, 0x1c))
+                            + double(sliceF(w, mine, 0x20)) * sliceF(w, at, 0x20));
+    if (!(dot >= 0.5)) return true;
+    int n = roundInt(double(car.f(0x824)) * double(6.0f) * (1.0 / 6.0));
+    n = n < 1 ? 1 : n > 50 ? 50 : n;
+    const int dir = 0.0f >= car.f(0x820) ? -1 : 1;
+    for (int i = 0; i < n; ++i)
+    {
+        const int d = dir * i;
+        int s = mine + d;
+        if (d >= 0) { if (mine + d >= w.sliceCount) s -= w.sliceCount; }
+        else if (mine + d < 0) s += w.sliceCount;
+        const double room = double(sliceI(w, s, 0x44)) * sliceF(w, s, 0x38) + double(sliceI(w, s, 0x48)) * sliceF(w, s, 0x3c);
+        if (double(car.f(0x90)) * double(2.5f) > room) return true;
+        if (sliceI(w, mine, 0x44) + sliceI(w, mine, 0x48) > sliceI(w, s, 0x48) + sliceI(w, s, 0x44)) return true;
+        if (nfs4AiLanesHaveGap(w, s)) return true;
+    }
+    return false;
+}
+
+void nfs4AiSpeedLaneVotes(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if (nfs4AiHardRoadAhead(w, car) || nfs4AiNearFinish(w, car, 0) || nfs4AiAggression(w, car) > 2) return;
+    const int reach = roundInt(double(car.f(0x824)) * 0.16666666666666666);
+    for (int k = 0; k < 3; ++k)
+    {
+        const uint32_t a = uint32_t(w.brainI(kAhead + 4 * k));
+        if (a == 0) continue;
+        const float v = w.rec(a).f(0x820);
+        const int d = w.brainI(kAheadDist + 4 * k);
+        const float rel = float(double(car.f(0x820)) - double(v));
+        const float want = float(double(car.f(0x804)) - double(v));
+        int32_t& vote = w.brainI(0xe0 + 4 * k);
+        if (!(0.0f >= rel)) vote += roundInt(double(rel) * -0.5);
+        if (!(0.0f >= want)) vote += roundInt(double(want) * -0.1);
+        if (d >= reach) continue;
+        if (!(0.0f >= rel)) vote += roundInt(double(rel) * -1.3);
+        if (!(0.0f >= want)) vote += roundInt(double(want) * -0.5);
+    }
+}
+
+void nfs4AiRacingLaneVotes(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if ((car.b(0x5a9) & 2) || car.i(0xf4) <= 0) return;
+    const int mine = car.i(0xf8);
+    int s;
+    if ((1 ^ (w.reverse ? 1 : 0)) != 0) { s = mine + 4; if (s >= w.sliceCount) s -= w.sliceCount; }
+    else { s = mine - 4; if (s < 0) s += w.sliceCount; }
+    int lane = racingLaneAt(w, s);
+    if (lane == 0) return;
+    int weight;
+    if ((car.b(0x1f8) & 4) && !(car.b(0x1f9) & 2))
+    {
+        for (int guard = 0; guard < 64; ++guard)
+        {
+            if (!(7 - lanesLeft(w, s) > lane) && sliceI(w, s, 0x48) + 6 >= lane) break;
+            --lane;
+            if (lane < 7) ++lane;   // as in the original: a lane below 7 never moves (would loop for ever)
+        }
+        weight = 2;
+    }
+    else
+    {
+        weight = 10;
+        if (nfs4AiDriverStyle(w, car) == 0) weight = 6;
+        else if (nfs4AiAggression(w, car) > 2) weight = 12;
+    }
+    const int own = car.i(0x5c4);
+    if (lane < own) w.brainI(0x104) += weight;
+    else if (lane == own) w.brainI(0x108) += weight;
+    else w.brainI(0x10c) += weight;
+}
+
+void nfs4AiBlockVotes(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if (nfs4AiHardRoadAhead(w, car)) return;
+    if (nfs4AiAggression(w, car) <= 2 || nfs4AiNearFinish(w, car, 0)) return;
+    const int half = (w.racers - (w.racers >> 31)) >> 1;
+    for (int k = 0; k < 3; ++k)
+    {
+        const uint32_t b = uint32_t(w.brainI(kBehind + 4 * k));
+        if (b == 0) continue;
+        if (*reinterpret_cast<const uint16_t*>(w.brain + kBehindOwn + 2 * k) == 0) continue;
+        const bool human = w.rec(b).b(0x1f8) & 4;
+        if (w.blockMode == 2 && !human) continue;
+        if (w.blockMode == 1 && !human && half > car.i(0x2a4)) return;
+        if (w.blockMode == 0 && half > car.i(0x2a4)) return;
+        const int dist = -w.brainI(kBehindDist + 4 * k);
+        if (dist >= 13) continue;
+        if (dist > nfs4AiPairReach(w.rec(b), car, double(2.5f))) w.brainI(0x110 + 4 * k) += 15;
+    }
+}
+
+void nfs4AiOffLineSlowdown(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const int off = roundInt(double(car.f(0x818)) - double(racingLineAt(w, car.i(0xf8))));
+    const float a = std::fabs(float(off));
+    if (!(a > 5.0f)) return;   // integer compare of the positive float bits
+    float& desired = car.f(0x804);
+    desired = float((1.0 - double(a) * double(0.00499999989f)) * double(desired));
+    if (car.i(0x804) < 0x4156930c) car.u(0x804) = 0x4156930c;   // at least 13.41 m/s (integer compare)
+}
+
+void nfs4AiSlowCarAhead(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    car.i(0x5ec) = 0;
+    if (!(car.f(0x824) < 10.0f) || nfs4AiNearFinish(w, car, 0)) return;
+    for (int k = 0; k < 3; ++k)
+    {
+        const uint32_t a = uint32_t(w.brainI(kAhead + 4 * k));
+        if (a == 0) continue;
+        const int d = w.brainI(kAheadDist + 4 * k);
+        if (w.rec(a).f(0x820) < 5.0f && d > 0 && d < 6) car.i(0x5ec) = w.rec(a).i(0xf8);
+    }
+}
+
+void nfs4AiRacingLineFree(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const int mine = car.i(0xf8);
+    const int m = w.brainI(0x68) - car.i(0x5c4) + 1;
+    car.b(0x5a9) &= 0x7f;
+    int32_t sum = 0;
+    for (uint32_t base : {0xc8u, 0xf8u, 0x80u, 0xb0u, 0xd4u})
+        sum += w.brainI(base) + w.brainI(base + 4) + w.brainI(base + 8);
+    if (w.blockMode == 0 || nfs4AiNearFinish(w, car, 0) || (car.b(0x5a9) & 2) || sum != 0) return;
+    const float r = racingLineAt(w, mine);
+    if (nfs4TrackLaneAt(w, mine, r) != w.brainI(0x68)) return;
+    const float x = car.f(0x818);
+    if (!(r > x) && m != 2) { car.b(0x5a9) |= 0x80; return; }
+    if (r < x || m == 0) return;
+    car.b(0x5a9) |= 0x80;
+}
+
+int nfs4AiLaneOfPoint(const Nfs4AiWorld& w, const float* pos, int slice)
+{
+    const float dx = float(double(pos[0]) - double(sliceF(w, slice, 0))), dy = float(double(pos[1]) - double(sliceF(w, slice, 4)));
+    const float dz = float(double(pos[2]) - double(sliceF(w, slice, 8)));
+    const float lat = float((double(sliceF(w, slice, 0x24)) * dx + double(sliceF(w, slice, 0x28)) * dy) + double(sliceF(w, slice, 0x2c)) * dz);
+    return nfs4TrackLaneAt(w, slice, lat);
+}
+
+static int nfs4AiAheadSign(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    return (((car.b(0x5a9) & 2) ? 0 : 1) ^ w.reverseRaw) != 0 ? 1 : -1;
+}
+
+void nfs4AiHazardVotes(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    for (int i = 0; i < w.hazardCount; ++i)
+    {
+        const Nfs4Rec h = w.rec(w.hazards[i]);
+        if (h.b(4) == 0) continue;
+        const int d = nfs4AiAheadSign(w, car) * nfs4AiSliceDelta(w, h.i(0xf8), car.i(0xf8));
+        if (d <= 0 || d > 13) continue;
+        const int lane = nfs4AiLaneOfPoint(w, &h.f(8), h.i(0xf8));
+        for (int k = 0; k < 3; ++k) if (k + car.i(0x5c4) - 1 == lane) w.brainI(0xbc + 4 * k) -= 19;
+    }
+}
+
+void nfs4AiWreckVotes(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    for (int i = 0; i < 8; ++i)
+    {
+        const uint8_t* r = w.wrecks + 0x50 * i;
+        int32_t active, slice, lane;
+        std::memcpy(&active, r, 4); std::memcpy(&slice, r + 0x34, 4); std::memcpy(&lane, r + 0x38, 4);
+        if (active == 0) continue;
+        const int d = nfs4AiAheadSign(w, car) * nfs4AiSliceDelta(w, slice, car.i(0xf8));
+        if (d <= 0 || d > 15) continue;
+        for (int k = 0; k < 3; ++k)
+        {
+            if (k + car.i(0x5c4) - 1 != lane) continue;
+            w.brainI(0xb0 + 4 * k) -= 80;
+            if (k == 1) car.f(0x804) = float(double(car.f(0x804)) * 0.9);
+        }
+    }
+}
+
+void nfs4AiPropVotes(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    for (int i = 0; i < w.propCount; ++i)
+    {
+        const uint8_t* p = w.props + 0x444 * i;
+        float mass, lateral; int32_t slice;
+        std::memcpy(&mass, p + 0x20, 4); std::memcpy(&slice, p + 0xf8, 4); std::memcpy(&lateral, p + 0x1a0, 4);
+        if (!(double(car.f(0x20)) * double(0.5f) <= double(mass)) && !(car.b(0x1f8) & 0x10)) continue;
+        const int lane = nfs4TrackLaneAt(w, slice, lateral);
+        const float weight = float(double(mass) * double(car.f(0x24)));
+        const int d = nfs4AiAheadSign(w, car) * nfs4AiSliceDelta(w, slice, car.i(0xf8));
+        if (d <= 0 || d > 15) continue;
+        for (int k = 0; k < 3; ++k)
+        {
+            if (k + car.i(0x5c4) - 1 != lane) continue;
+            w.brainI(0xa4 + 4 * k) += int(std::trunc(double(weight) * double(-19.0f)));
+            int32_t bits; std::memcpy(&bits, &weight, 4);
+            if (k == 1 && bits > 0x3f400000) car.f(0x804) = float(double(car.f(0x804)) * 0.9);
+        }
+    }
+}
+
+void nfs4AiCloseAheadVotes(const Nfs4AiWorld& w)
+{
+    if (w.brainI(kAhead) != 0 && w.brainI(kAheadDist) < 2) w.brainI(0x80) -= 4;
+    if (w.brainI(kAhead + 8) != 0 && w.brainI(kAheadDist + 8) < 2) w.brainI(0x88) -= 4;
+}
+
+void nfs4AiBackOntoRoadVotes(const Nfs4AiWorld& w, Nfs4Rec car, int ahead)
+{
+    const int lane = car.i(0x5c4);
+    const int mine = car.i(0xf8);
+    if ((car.b(0x1f8) & 1) && w.reverseRaw == 0 && w.trackId == 16 && mine > 0x126 && mine < 0x169) { w.brainI(0x8c) -= 40; return; }
+    if (!(7 - lanesLeft(w, ahead) > lane) && sliceI(w, ahead, 0x48) + 6 >= lane) return;
+    if (7 - lanesLeft(w, mine) > lane) return;
+    if (!(sliceI(w, mine, 0x48) + 6 >= lane)) return;
+    if (lane < 7) w.brainI(0x94) += 40;
+    else w.brainI(0x8c) += 40;
+}
+
+void nfs4AiPickLane(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    int left = 0, own = 0, right = 0;
+    for (int i = 0; i < 15; ++i) { left += w.brainI(0x74 + 12 * i); own += w.brainI(0x78 + 12 * i); right += w.brainI(0x7c + 12 * i); }
+    int32_t& lane = w.brainI(0x68);
+    lane = car.i(0x5c4);
+    int best = own;
+    if (left > best) { lane = car.i(0x5c4) - 1; best = left; }
+    if (right > best) lane = car.i(0x5c4) + 1;
+    if (lane < 0) lane = 0;
+    else if (lane >= 14) lane = 13;
+}
+
+void nfs4AiLaneTarget(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const int s = car.i(0xf8);
+    const int lane = w.brainI(0x68);
+    float& t = car.f(0x808);
+    const double half = double(car.f(0x90));
+    if (6 - lanesLeft(w, s) == lane || sliceI(w, s, 0x48) + 7 == lane)
+    {
+        if (lane < 7) { t = float(double(lane - 6) * double(sliceF(w, s, 0x38))); t = float(double(t) - half); }
+        else { t = float(double(lane - 7) * double(sliceF(w, s, 0x3c))); t = float(half + double(t)); }
+    }
+    else if (lane < 7)
+    {
+        t = float(double(lane - 6) * double(sliceF(w, s, 0x38)));
+        t = float(double(t) - double(sliceF(w, s, 0x38)) * double(0.5f));
+    }
+    else
+    {
+        t = float(double(lane - 7) * double(sliceF(w, s, 0x3c)));
+        t = float(double(sliceF(w, s, 0x3c)) * double(0.5f) + double(t));
+    }
+    if (!(double(sliceF(w, s, 0x34)) - half >= double(t))) t = float(double(sliceF(w, s, 0x34)) - half);
+    if (half - double(sliceF(w, s, 0x30)) > double(t)) t = float(half - double(sliceF(w, s, 0x30)));
+    const int shift = w.brainI(0x6c);
+    if (shift != 0)
+    {
+        const int v = (car.b(0x5a9) & 2) ? -shift : shift;
+        t = float(double(v) * half + double(t));
+    }
+}
+
+void nfs4AiRoadEdgeVotes(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const int s = car.i(0xf8);
+    const int lane = car.i(0x5c4);
+    const int lo = 6 - lanesLeft(w, s), hi = sliceI(w, s, 0x48) + 7;
+    const double width = double(car.f(0x90));
+    const double leftRoom = double(sliceF(w, s, 0x30)) - double(lanesLeft(w, s)) * double(sliceF(w, s, 0x38));
+    const double rightRoom = double(sliceF(w, s, 0x34)) - double(sliceI(w, s, 0x48)) * double(sliceF(w, s, 0x3c));
+    if (lane - 1 == lo || lane - 1 == hi)
+    {
+        w.brainI(0x98) -= 30;
+        if (!(leftRoom >= width)) w.brainI(0x98) -= 50;
+    }
+    if (lo == lane || hi == lane)
+    {
+        w.brainI(0x9c) -= 30;
+        if (lane < 7) { if (leftRoom < width) w.brainI(0x9c) -= 50; }
+        else if (!(rightRoom >= width)) w.brainI(0x9c) -= 50;
+    }
+    if (lane + 1 == lo || lane + 1 == hi)
+    {
+        w.brainI(0xa0) -= 30;
+        if (!(rightRoom >= width)) w.brainI(0xa0) -= 50;
+    }
+    if (lane - 1 < lo || lane - 1 > hi) w.brainI(0x98) -= 200;
+    if (lo > lane || hi < lane) w.brainI(0x9c) -= 200;
+    if (lane + 1 < lo || lane + 1 > hi) w.brainI(0xa0) -= 200;
+}
+
+void nfs4AiClosingSpeedVotes(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    for (int k = 0; k < 3; ++k)
+    {
+        const uint32_t addr = uint32_t(w.brainI(kAhead + 4 * k));
+        if (addr == 0) continue;
+        const Nfs4Rec a = w.rec(addr);
+        const bool own = *reinterpret_cast<const uint16_t*>(w.brain + kAheadOwn + 2 * k) != 0;
+        if ((0.0f > car.f(0x820)) != (0.0f > a.f(0x820)))
+        {
+            const float rel = float(double(car.f(0x820)) - double(a.f(0x820)));
+            if (1.0f >= std::fabs(rel)) continue;
+            const float t = float(double(w.brainI(kAheadDist + 4 * k)) * 6.0);
+            const float q = float(double(t) / double(rel));
+            int m = -35 - roundInt(double(q) * double(-35.0f) * 0.125 + -0.5);
+            if (!own) m = (m - (m >> 31)) >> 1;
+            if (m < 0) w.brainI(0xc8 + 4 * k) += m;
+            continue;
+        }
+        const float mine = std::fabs(car.f(0x804));
+        const float diff = float(double(mine) - std::fabs(double(a.f(0x820))));
+        if (0.0f >= diff) continue;
+        const int d = w.brainI(kAheadDist + 4 * k);
+        if (d >= 10) continue;
+        int m = !(double(diff) < 3.0) ? -8 : roundInt(double(diff) * -5.0 * 0.3333333333333333 + -0.5) - 3;
+        m += d - 5 > 0 ? d - 5 : 0;
+        if (!own) m = (m - (m >> 31)) >> 1;
+        if (m < 0) w.brainI(0xd4 + 4 * k) += m;
+    }
+}
+
+static uint32_t nfs4TrackLaneBit(int lane)
+{
+    int b = 8 - (7 - lane);
+    if (b < 0) b = 0;
+    if (b >= 16) b = 15;
+    return 1u << (15 - b);
+}
+
+void nfs4AiLaneContinuityVotes(const Nfs4AiWorld& w, Nfs4Rec car, int ahead)
+{
+    const int lane = car.i(0x5c4);
+    const uint32_t bits[3] = {nfs4TrackLaneBit(lane - 1), nfs4TrackLaneBit(lane), nfs4TrackLaneBit(lane + 1)};
+    int path[20];
+    const int mine = car.i(0xf8);
+    path[0] = mine;
+    if (mine == ahead) return;
+    const bool forward = ((((car.b(0x5a9) & 2) ? 0 : 1) ^ w.reverseRaw) != 0);
+    int n = 1;
+    for (; n < 20; ++n)
+    {
+        const int d = forward ? n : -n;
+        int s = mine + d;
+        if (d >= 0) { if (s >= w.sliceCount) s -= w.sliceCount; }
+        else if (s < 0) s += w.sliceCount;
+        path[n] = s;
+        if (s == ahead) break;
+    }
+    for (int k = 0; k < 3; ++k)
+    {
+        if (!(bits[k] & uint32_t(sliceI(w, path[0], 0x4c))))
+        {
+            w.brainI(0xa4 + 4 * k) -= 200;
+            w.brainI(0x6c) = k == 0 ? 1 : k == 2 ? -1 : 0;
+            break;
+        }
+        for (int j = 1; j < n; ++j)
+            if (!(bits[k] & uint32_t(sliceI(w, path[j], 0x4c)))) { w.brainI(0xa4 + 4 * k) -= 65; break; }
+    }
+    if (w.trackId == 15 && ((mine >= 0x4b0 && mine <= 0x4ec) || (mine >= 0x58a && mine <= 0x5ae)))
+    {
+        if (lane == 3) w.brainI(0xac) -= 65;
+        if (lane == 5) { w.brainI(0xac) -= 65; w.brainI(0xa4) -= 65; }
+        if (lane == 7) w.brainI(0xa4) -= 65;
+    }
+    if ((car.b(0x1f8) & 1) && w.trackId == 10 && w.reverseRaw != 0 && mine >= 0x209 && mine <= 0x21c)
+    {
+        if (lane == 7) w.brainI(0xa4) -= 65;
+        if (lane == 6) w.brainI(0xa8) -= 65;
+        if (lane == 5) w.brainI(0xac) -= 65;
+    }
+    if ((car.b(0x1f8) & 1) && w.trackId == 16 && w.reverseRaw == 0 && mine >= 0x128 && mine <= 0x140)
+    {
+        if (lane > 6) { w.brainI(0xac) -= 65; w.brainI(0xa8) -= 65; }
+        else if (lane == 6) w.brainI(0xac) -= 65;
+    }
+}
+
+void nfs4AiCollectLaneVotes(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const int ahead = nfs4AiLookaheadSlice(w, car, 2.5f, 9, 0x32);
+    nfs4AiBackOntoRoadVotes(w, car, ahead);
+    nfs4AiLaneContinuityVotes(w, car, ahead);
+    nfs4AiRoadEdgeVotes(w, car);
+    if (car.b(0x1f8) & 4) return;
+    nfs4AiWreckVotes(w, car);
+    nfs4AiHazardVotes(w, car);
+    nfs4AiClosingSpeedVotes(w, car);
+    nfs4AiCloseAheadVotes(w);
+    nfs4AiPropVotes(w, car);
+}
+
+bool nfs4AiBrainRate(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    uint32_t state = car.u(0x5b8);
+    if (state == 2)
+    {
+        if (car.b(0x5a8) & 1) return false;
+        car.i(0x5b8) = 1;
+        return true;
+    }
+    if (state != 1) car.i(0x5b8) = 1;
+    if (car.b(0x5a8) & 1) { car.i(0x5b8) = 2; return false; }
+    const int v = (w.tick - (w.tick >> 31)) / 2 + car.i(0);   // at rate 8: every 4th tick per car
+    return v % (32 / 8) == 0;
+}
+
+void nfs4AiHornQueue(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    uint32_t& slot = *reinterpret_cast<uint32_t*>(w.mem + 0x5cc5a0 + 24 * car.i(0x1e8));
+    const uint32_t head = slot;
+    uint32_t cur = head, prev = head;
+    while (cur != 0)
+    {
+        Nfs4Rec e = w.rec(cur);
+        if (w.tick < e.i(0)) { prev = cur; cur = e.u(8); continue; }
+        const uint32_t type = e.u(4);
+        if (type == 1) car.b(0x456) = 1;
+        else if (type == 2) car.b(0x456) = 0;
+        if (prev == head) slot = e.u(8);   // as in the original, also when an earlier event was skipped
+        else w.rec(prev).u(8) = e.u(8);
+        e.u(8) = *w.hornFree;
+        *w.hornFree = cur;
+        return;
+    }
+}
+
+int nfs4AiBrainGate(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    const uint32_t state = car.u(0x5bc);
+    if (state == 1 || (state != 2 && (car.b(0x5a8) & 2)) || (state == 2 && (car.b(0x5a8) & 2))) return -1;
+    if (!nfs4AiBrainRate(w, car)) return 0;
+    nfs4AiHornQueue(w, car);
+    if (state != 2) { car.i(0x5bc) = 2; return 0; }
+    return 1;   // the despawn check is false without car+0x5a8 bit 2
+}
+
+bool nfs4AiRacerTask(const Nfs4AiWorld& w, Nfs4Rec car)
+{
+    if (w.gameType == 3) return false;   // pursuit lane votes : not ported
+    const uint32_t s0 = car.u(0x688);
+    if (s0 > 1) return false;
+    const int gate = nfs4AiBrainGate(w, car);
+    if (gate < 0) return false;
+    if (gate == 0) return true;
+    car.b(0x5a9) &= 0xbf;
+    car.i(0x5ec) = 0;
+    nfs4AiMarkHumanNear(w, car);
+    nfs4AiTurnedAround(car, w.reverse);
+    if (s0 == 0)
+    {
+        car.f(0x6b0) = float((double(w.rec(car.u(0x474)).f(0x180)) + -67.0545) * 0.045774224105044226);
+        const int e = nfs4AiPursuitEvent(w);
+        if (e == 1) { car.i(0x688) = 3; return true; }
+        if (e == 2) { car.i(0x68c) = 3; car.i(0x688) = 2; return true; }
+        if (e == 3) { car.i(0x68c) = 1; car.i(0x688) = 2; return true; }
+        car.i(0x688) = 1;
+    }
+    if (nfs4AiSlowAfterHit(w, car)) return true;
+    nfs4AiPrepareBrainScratch(w, car);
+    if (!nfs4AiStuckWatchdog(w, car)) return false;   // car_user_reset: not ported
+    if (car.i(0x834) == 0)
+    {
+        nfs4AiHumansAround(w, car);
+        if (!nfs4AiPassing(w, car)) return false;   // honking: not ported
+        nfs4AiDesiredSpeed(w, car);
+        nfs4AiPullOverStop(car);
+        nfs4AiFollowAhead(w, car);
+        nfs4AiSpeedLaneVotes(w, car);
+        nfs4AiStartFollowCheck(w, car);
+        nfs4AiNeighbourLaneVotes(w, car);
+        nfs4AiRacingLaneVotes(w, car);
+        nfs4AiBlockVotes(w, car);
+        if (car.b(0x5a9) & 0x80)
+        {
+            nfs4AiOffLineSlowdown(w, car);
+            nfs4AiWreckVotes(w, car);
+            nfs4AiHazardVotes(w, car);
+            nfs4AiClosingSpeedVotes(w, car);
+            nfs4AiCloseAheadVotes(w);
+            nfs4AiPropVotes(w, car);
+        }
+        else
+        {
+            nfs4AiCollectLaneVotes(w, car);
+            nfs4AiDropBlockedLaneVotes(w);
+            if (car.i(0x698) != 0) nfs4AiClearLaneVotes(w);
+        }
+        nfs4AiSlowCarAhead(w, car);
+        // (pursuit lane votes) returns 0 outside pursuit races
+        nfs4AiPickLane(w, car);
+        nfs4AiLaneTarget(w, car);
+        nfs4AiRacingLineFree(w, car);
+    }
+    else
+    {
+        nfs4AiPickLane(w, car);
+        nfs4AiLaneTarget(w, car);
+    }
+    if (w.rec(car.u(0x5b4)).i(0) == 2)
+    {
+        car.i(0x688) = 5;
+        w.rec(car.u(0x5b4)).i(0x34) = w.tick + 0x140;
+        if (car.b(0x5a9) & 1) w.rec(car.u(0x5b4)).i(0x34) += 0x280;
+    }
+    if ((car.b(0x1f8) & 1) && (car.i(0x2ac) == 3 || car.i(0x2ac) == 4)) car.i(0x688) = 4;
+    return true;
+}
+
 bool nfs4AiStep(const Nfs4AiWorld& w, Nfs4Rec car)
 {
     // the AI runs at 32 steps per 32 ticks: every tick, one substep of 1/32 s
