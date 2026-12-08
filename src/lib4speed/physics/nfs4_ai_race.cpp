@@ -131,6 +131,7 @@ bool Nfs4AiRace::init(const std::string& trackFolder, bool reverse, int skill, s
     m_mem.assign(0x40000, 0);
     Nfs4AiWorld& w = m_w;
     w.mem = m_mem.data();
+    w.memSize = m_mem.size();
     w.slices = m_slices.data();
     w.sliceCount = count;
     w.trackId = trackNumber(folder.filename().string());
