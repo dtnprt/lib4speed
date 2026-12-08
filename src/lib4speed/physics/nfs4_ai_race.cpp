@@ -407,7 +407,8 @@ void Nfs4AiRace::rankCars()
     for (size_t k = 0; k < m_cars.size(); ++k)
     {
         Car& c = m_cars[k];
-        const int progress = std::max(0, c.lap * n + (m_w.reverse ? (n - c.slice) % n : c.slice));
+        const int raw = c.lap * n + (m_w.reverse ? (n - c.slice) % n : c.slice);   // negative on the grid behind the line
+        const int progress = std::max(0, raw);
         Nfs4Rec r = rec(c.rec);
         r.i(0xf4) = progress;
         if (c.lap >= m_laps && r.i(0x2ac) != 3 && r.i(0x2ac) != 4)
@@ -417,7 +418,7 @@ void Nfs4AiRace::rankCars()
             r.b(0x46f) = 1;
             c.finishedAt = m_tick;
         }
-        order.push_back({c.finishedAt > 0 ? (1 << 30) - c.finishedAt : progress, k});   // finished racers first, in their order
+        order.push_back({c.finishedAt > 0 ? (1 << 30) - c.finishedAt : raw, k});   // finished racers first, in their order
     }
     std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     for (size_t i = 0; i < order.size(); ++i)

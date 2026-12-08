@@ -28,7 +28,8 @@ public:
     void placeOnGrid();            // the original's grid (measured): a car every 3 slices before the line, alternating sides, the player at the back
     void setRaceStarted(bool started);
     void setLaps(int laps) { m_laps = laps; }
-    int rank(size_t slot) const;   // 1 = leading; 0 = not ranked
+    int rank(size_t slot) const;
+    int lap(size_t slot) const { return slot < m_cars.size() ? m_cars[slot].lap : 0; }   // completed laps (-1 on the grid behind the line)   // 1 = leading; 0 = not ranked
     size_t size() const { return m_cars.size(); }
     void tick();                   // the global part of a game tick (the player's before-tick hook)
     bool tablesFromGame() const { return m_fromGame; }

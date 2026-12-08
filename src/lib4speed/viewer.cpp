@@ -505,6 +505,7 @@ int main(int argc, char* argv[])
     std::vector<std::unique_ptr<Nfs3Vehicle>> opps;   // the opponents' physics (scene.cars[1 + i])
     physics::AiWorld aiWorld;            // the ported AI of the original drives the opponents (L4S_STANDIN=1: the old stand-in autopilot)
     bool useAi = false;
+    constexpr float kNfs4Countdown = 3.f;   // s before the start (NFS4 races)
     physics::Nfs4AiRace nfs4Ai;          // NFS4 tracks: the ported NFS4 AI (brain, motion)
     bool useNfs4Ai = false;
     std::vector<float> oppWheelSpin;
@@ -782,6 +783,7 @@ int main(int argc, char* argv[])
                     stuck = std::fabs(vNow) < 2.f ? stuck + dt : 0.f;
                     if (stuck > 2.5f) { vehicle.respawn(); stuck = 0.f; }
                 }
+                if (useNfs4Ai && virtualTime < kNfs4Countdown) { in.throttle = 0.f; in.brake = 0.f; in.handbrake = 1.f; }   // held until the green light
                 lastInput = in;
                 vehicle.step(dt, in);
                 if (!script.empty() || autopilot)
@@ -989,7 +991,11 @@ int main(int argc, char* argv[])
             hd.throttle = lastInput.throttle; hd.brake = lastInput.brake; hd.steer = lastInput.steer; hd.steerAngleDeg = vehicle.steerAngle() * 57.2958f;
             {
                 const int idx = vehicle.roadSample().index;
-                if (!raceRunning && (lastInput.throttle > 0.f || vehicle.speedKmh() > 1.f)) { raceRunning = true; lapStart = virtualTime; }
+                if (useNfs4Ai)
+                {   // NFS4: a count down of 3 s, then everyone goes (the original's race starts at a fixed tick)
+                    if (!raceRunning && virtualTime >= kNfs4Countdown) { raceRunning = true; lapStart = virtualTime; }
+                }
+                else if (!raceRunning && (lastInput.throttle > 0.f || vehicle.speedKmh() > 1.f)) { raceRunning = true; lapStart = virtualTime; }
                 if (raceRunning && road.loop() && lastRoadIndex >= 0 && lastRoadIndex > int(road.size()) * 3 / 4 && idx < int(road.size()) / 4)
                 {
                     lastLapTime = virtualTime - lapStart; lapStart = virtualTime; ++lapNumber;
@@ -1014,6 +1020,12 @@ int main(int argc, char* argv[])
                 if (useNfs4Ai && nfs4Ai.rank(0) > 0) hd.position = nfs4Ai.rank(0);   // the original's ranking (finished racers first, then progress)
             }
             hd.lap = std::min(lapNumber, maxLaps); hd.laps = maxLaps; hd.bestLap = bestLap;
+            if (useNfs4Ai)
+            {
+                hd.lap = std::min(std::max(1, nfs4Ai.lap(0) + 1), maxLaps);   // the player starts behind the line
+                if (virtualTime < kNfs4Countdown) hd.message = std::to_string(int(std::ceil(kNfs4Countdown - virtualTime)));
+                else if (virtualTime < kNfs4Countdown + 1.f) hd.message = "GO";
+            }
             hd.lapTime = raceRunning ? virtualTime - lapStart : 0.f;
             hd.carName = "car";
             int w = 0, h = 0; SDL_GetWindowSize(window, &w, &h);
