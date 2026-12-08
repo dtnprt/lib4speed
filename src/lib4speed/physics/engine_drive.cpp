@@ -21,9 +21,9 @@ inline int32_t bits(float v) { int32_t i; std::memcpy(&i, &v, 4); return i; }
 
 float engineTorqueAtRpm(const EngineData& d, int rpm)
 {
-    float x = float(rpm) * 0.00390625f;
-    if (bits(x) > bits(40.0f))
-        x = 40.0f;
+    float x = float(rpm) * d.torqueRpmScale;
+    if (bits(x) > bits(d.torqueMaxIndex))
+        x = d.torqueMaxIndex;
     else if (!(0.0f <= x))
         x = 0.0f;
     const float f = std::floor(x);

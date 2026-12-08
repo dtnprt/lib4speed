@@ -22,11 +22,12 @@ double one(const CarSpec& s, int k, double fallback)
 bool buildCarParams(const CarSpec& spec, const CarDataOptions& opt, CarParams& out, std::string& error)
 {
     const auto* torque = item(spec, 10);
-    if (!torque || torque->size() < 41)
+    if (!torque || (torque->size() != 21 && torque->size() < 41))
     {
         error = "carp.txt: torque curve (10) missing";
         return false;
     }
+    const bool nfs4Curve = torque->size() == 21;   // NFS4: 21 points in 500 rpm steps
     const int rpmItem = opt.automaticGearbox ? 76 : 7, effItem = opt.automaticGearbox ? 78 : 9, countItem = opt.automaticGearbox ? 75 : 3;
     const auto* rpmPerSpeed = item(spec, rpmItem);
     const auto* efficiency = item(spec, effItem);
@@ -45,7 +46,12 @@ bool buildCarParams(const CarSpec& spec, const CarDataOptions& opt, CarParams& o
     e.shiftDelay = int(one(spec, 4, 6));
     e.engineType = int(one(spec, 47, 0));   // "spoiler function type" (perf+0x29c): 8 on the F355 slows the rpm step of an upshift
     for (size_t i = 0; i < 41; ++i)
-        e.torqueCurve[i] = float((*torque)[i]);
+        e.torqueCurve[i] = i < torque->size() ? float((*torque)[i]) : 0.f;
+    if (nfs4Curve)
+    {
+        e.torqueRpmScale = 0.002f;
+        e.torqueMaxIndex = 20.0f;
+    }
     const auto* blipUp = item(spec, 5);
     const auto* blipBrake = item(spec, 6);
     for (size_t i = 0; i < 8; ++i)
@@ -67,7 +73,8 @@ bool buildCarParams(const CarSpec& spec, const CarDataOptions& opt, CarParams& o
         const int top = e.gearCount - 1;
         const float maxSpeed = e.maxSpeed;
         const int rpmTop = int(std::nearbyint(double(maxSpeed) * double(e.rpmPerSpeed[size_t(top)])));
-        const int idx = std::max(0, std::min(40, rpmTop / 256));
+        const int idx = nfs4Curve ? std::max(0, std::min(20, rpmTop / 500))   // NFS4: not yet checked against the original
+                                  : std::max(0, std::min(40, rpmTop / 256));
         float t = e.torqueCurve[size_t(idx)];
         t = t * e.torqueFactor[size_t(top)];
         t = t / float((*efficiency)[size_t(top)]);
