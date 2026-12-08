@@ -378,7 +378,17 @@ int main(int argc, char* argv[])
             double(scene.boundsMin[2]), double(scene.boundsMax[0]), double(scene.boundsMax[1]), double(scene.boundsMax[2]));
     if (carName != "none")
     {
-        const std::string carDir = trackDir + "/../../carmodel/" + carName;
+        // NFS4 tracks: the cars of the NFS4 game (DATA/CARS/<NAME>, found through TR.FRD's real path) when the name is one of them
+        std::filesystem::path nfs4Cars;
+        if (nfs4)
+        {
+            std::error_code ec;
+            for (const auto& e : std::filesystem::directory_iterator(trackDir, ec))
+                if (e.path().filename() == "TR.FRD") nfs4Cars = std::filesystem::canonical(e.path(), ec).parent_path().parent_path().parent_path() / "CARS";
+        }
+        auto upper = [](std::string n) { for (char& c : n) c = char(std::toupper(static_cast<unsigned char>(c))); return n; };
+        const bool nfs4Car = !nfs4Cars.empty() && std::filesystem::exists(nfs4Cars / upper(carName) / "CAR.VIV");
+        const std::string carDir = nfs4Car ? (nfs4Cars / upper(carName)).string() : trackDir + "/../../carmodel/" + carName;
         carDirForSound = carDir;
         float carPos[3];   // the camera start is 3 units above the road: put the car on the road (its origin is about 0.65 above the ground)
         for (int i = 0; i < 3; ++i)
@@ -390,9 +400,10 @@ int main(int argc, char* argv[])
         static const char* const oppModels[] = {"diab", "f355", "cout", "amd7", "jxk8", "merc", "sl60", "elni", "peln", "scig"};
         for (int i = 0; i < opponents; ++i)   // stand-in opponents (cars of the original's list; the player's model is skipped)
         {
-            std::string m = oppModels[i % 10];
-            if (m == carName) m = oppModels[(i + 3) % 10];
-            if (!addNfs3Car(scene, trackDir + "/../../carmodel/" + m, carPos, scene.startForward, scene.startUp, error))
+            static const char* const oppModels4[] = {"CCOR", "FF50", "JXKR", "LDIA", "MCLK", "BMW5", "ELNI", "FM50", "BZ3R", "CCAM"};   // NFS4 race cars
+            std::string m = nfs4Car ? oppModels4[i % 10] : oppModels[i % 10];
+            if (m == carName || m == upper(carName)) m = nfs4Car ? oppModels4[(i + 3) % 10] : oppModels[(i + 3) % 10];
+            if (!addNfs3Car(scene, nfs4Car ? (nfs4Cars / m).string() : trackDir + "/../../carmodel/" + m, carPos, scene.startForward, scene.startUp, error))
                 std::fprintf(stderr, "opponent load failed (%s): %s\n", m.c_str(), error.c_str());
         }
         const std::string folder = std::filesystem::path(trackDir).filename().string();

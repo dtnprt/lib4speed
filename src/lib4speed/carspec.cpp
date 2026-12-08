@@ -1,6 +1,7 @@
 #include "carspec.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -96,11 +97,14 @@ bool loadCarSpec(const std::string& path, CarSpec& spec, std::string& error)
         error = "carp.txt lacks the engine/gear tables";
         return false;
     }
-    // the body box: three floats in the model header, next to carp.txt
+    // the body box: three floats in the model header, next to carp.txt (NFS III and NFS4 models)
     if (std::ifstream fce{path.substr(0, path.find_last_of("/\\") + 1) + "car.fce", std::ios::binary})
     {
         float half[3];
-        if (fce.seekg(0x28) && fce.read(reinterpret_cast<char*>(half), sizeof(half)) && half[0] > 0.3f && half[0] < 3.f && half[2] > 0.5f && half[2] < 8.f)
+        uint32_t version = 0;
+        fce.read(reinterpret_cast<char*>(&version), 4);
+        const std::streamoff at = version == 0x101014 ? 0x4c : 0x28;   // NFS4 FCE (version 0x101014): model half size at 0x4c (equals car+0x90 of the original); NFS III: 0x28
+        if (fce.seekg(at) && fce.read(reinterpret_cast<char*>(half), sizeof(half)) && half[0] > 0.3f && half[0] < 3.f && half[2] > 0.5f && half[2] < 8.f)
             for (int i = 0; i < 3; ++i) spec.halfSize[i] = double(half[i]);
     }
     return true;

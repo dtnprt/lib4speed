@@ -710,13 +710,26 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
     {
         const fs::path carDir = fs::weakly_canonical(fs::path(carDirectory));
         const std::string name = carDir.filename().string() == "car" ? carDir.parent_path().filename().string() : carDir.filename().string();
-        // <game>/gamedata/carmodel/<name>  ->  <game>/../exports/cars/<name>
-        // find the carmodel folder: <game>/gamedata/carmodel[/traffic[/pursuit]]/<name>; the unpacked files go to <game>/../exports/cars/<path below carmodel>
-        fs::path carmodelRoot = carDir.parent_path();
-        while (carmodelRoot.has_parent_path() && carmodelRoot.filename() != "carmodel" && carmodelRoot != carmodelRoot.root_path())
-            carmodelRoot = carmodelRoot.parent_path();
-        const fs::path out = carmodelRoot.parent_path().parent_path().parent_path() / "exports" / "cars" / fs::relative(carDir, carmodelRoot);
-        const LibOpenNFS::Car car = LibOpenNFS::NFS3::Loader::LoadCar(carDir.string(), out.string());
+        fs::path out;
+        const bool nfs4Model = fs::exists(carDir / "CAR.VIV");
+        LibOpenNFS::Car car = [&] {
+            if (nfs4Model)
+            {   /* NFS4: <game>/DATA/CARS/<NAME>/CAR.VIV; LibOpenNFS asks for car.viv: a lower case link folder; unpacked to <game>/../exports/cars/<NAME> */
+                const fs::path links = fs::temp_directory_path() / "lib4speed-nfs4-cars" / name;
+                fs::create_directories(links);
+                std::error_code ec;
+                if (!fs::exists(fs::symlink_status(links / "car.viv", ec))) fs::create_symlink(carDir / "CAR.VIV", links / "car.viv", ec);
+                out = carDir.parent_path().parent_path().parent_path().parent_path() / "exports" / "cars" / name;
+                fs::create_directories(out);
+                return LibOpenNFS::NFS4::Loader::LoadCar(links.string(), out.string(), NFSVersion::NFS_4);
+            }
+            // NFS III: <game>/gamedata/carmodel[/traffic[/pursuit]]/<name>; the unpacked files go to <game>/../exports/cars/<path below carmodel>
+            fs::path carmodelRoot = carDir.parent_path();
+            while (carmodelRoot.has_parent_path() && carmodelRoot.filename() != "carmodel" && carmodelRoot != carmodelRoot.root_path())
+                carmodelRoot = carmodelRoot.parent_path();
+            out = carmodelRoot.parent_path().parent_path().parent_path() / "exports" / "cars" / fs::relative(carDir, carmodelRoot);
+            return LibOpenNFS::NFS3::Loader::LoadCar(carDir.string(), out.string());
+        }();
 
         uint32_t tw = 0, th = 0;
         std::vector<uint8_t> tex;
@@ -725,6 +738,12 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
             error = "cannot read " + (out / "car00.tga").string();
             return false;
         }
+        if (nfs4Model)   // NFS4's paint mask: alpha ~223 body (painted), ~164 interior, 255 unpainted; the shader's (NFS III): 117 painted, 255 not
+            for (size_t i = 3; i < tex.size(); i += 4)
+            {
+                if (tex[i] >= 200 && tex[i] < 250) tex[i] = 117;
+                else if (tex[i] >= 140 && tex[i] < 200) tex[i] = 255;
+            }
         {
             const int factor = getenv("L4S_CAR_TEX_SCALE") ? atoi(getenv("L4S_CAR_TEX_SCALE")) : g_carTextureScale;
             if (factor > 1)
