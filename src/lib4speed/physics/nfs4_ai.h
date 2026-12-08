@@ -83,7 +83,32 @@ struct Nfs4AiWorld
     uint32_t* randomLast = nullptr;
     const int32_t* driverStyles = nullptr;   // per driver: style value, stride 8 ints
     int styleMin = 0, styleMax = 0;   // the style values are clamped to this range
+    // the brain (the driver tasks that pick lane, target and speed)
+    uint8_t* brain = nullptr;         // the brain's scratch (NFS4 : lane votes, neighbours; offsets as there)
+    const uint32_t* humanCars = nullptr;   // the human players' car records
+    int humanCount = 0;
+    bool nearRangeA = false, nearRangeB = false;
+    const float* laneInverse = nullptr;    // 4 / n for a side n quarter metres wide (entry 0 is 0)
+    const uint32_t* cars = nullptr;        // all car records, count carCount
+    int carCount = 0;
+    int sideRule = 0;                      // keep right (1) / left (-1)
+    bool sideRuleOff = false;
+    int gameType = 0;                      // 3: pursuit
+    int pursuitRole = 0;                   // 1 with gameType 3: special police events
+    int32_t raceStartTick = 0;
+    uint8_t* humanLists = nullptr;         // counts (u16 behind, ahead), human cars behind [8], ahead [8], nearest distance
+    float trackSpeedScale = 1.0f;          // (0.88)
+    const uint8_t* plannedSpeeds = nullptr;   // the racing line's speed (m/s) per two slices; used when racingLine is set
+    uint32_t leader = 0;                   // the race leader's record
+    bool ranking = false;
+    int carsInRace = 0;
+    const float* catchUp = nullptr;        // the catch up row of the difficulty : ahead factor, slices, behind ...
+    int laps = 0;                          // above 1: the catch up factor is capped at 0.05
+    int raceFlags = 0;                     // bit 0x10: no speed factors
+    const float* surfaceSpeed = nullptr;   // [grip index][surface] speed factor // race options that shrink the "human near" range (x0.9, x0.6)
     Nfs4Rec rec(uint32_t address) const { return Nfs4Rec{mem + address}; }
+    int32_t& brainI(uint32_t off) const { return *reinterpret_cast<int32_t*>(brain + off); }
+    float& brainF(uint32_t off) const { return *reinterpret_cast<float*>(brain + off); }
 };
 
 /* offsets into the tuning block (floats; the values the original sets at start up in brackets) */
@@ -134,6 +159,30 @@ void nfs4AiAirborneDamping(Nfs4Rec car);                                      //
 void nfs4AiRollOut(const Nfs4AiWorld& w, Nfs4Rec car);                       // a wrecked car rolls to a stop
 /* picks the motion mode and integrates */
 bool nfs4AiDispatchMotionMode(const Nfs4AiWorld& w, Nfs4Rec car);
+/* the brain */
+int nfs4HeadingDifference(int a, int b);                                       // a - b in 1/1024 turns, wrapped
+float nfs4Distance(const float* a, const float* b);                            // |a - b|
+bool nfs4AiHumanNear(const Nfs4AiWorld& w, Nfs4Rec car, Nfs4Rec human);       // within 150 m (shrunk by race options)
+void nfs4AiMarkHumanNear(const Nfs4AiWorld& w, Nfs4Rec car);                  // car+0x69c bit 0: a human is near
+void nfs4AiTurnedAround(Nfs4Rec car, bool reverse);                            // clears car+0x5a9 bit 0x10 once turned 70..105 degrees
+void nfs4AiPullOverStop(Nfs4Rec car);                                          // pulling over: desired speed 0
+void nfs4AiClearLaneVotes(const Nfs4AiWorld& w);
+void nfs4AiDropBlockedLaneVotes(const Nfs4AiWorld& w);
+int nfs4TrackLaneAt(const Nfs4AiWorld& w, int slice, float lateral);          // lane 0..13 (6 / 7 next to the centre)
+void nfs4AiLaneSpan(const Nfs4AiWorld& w, Nfs4Rec car);                        // lanes of centre, left and right edge
+void nfs4AiLaneSideScore(const Nfs4AiWorld& w, Nfs4Rec car);                   // votes for the side of the road to keep
+void nfs4AiScanCarsAround(const Nfs4AiWorld& w, Nfs4Rec car);                  // nearest car ahead / behind in the 3 lanes
+void nfs4AiPrepareBrainScratch(const Nfs4AiWorld& w, Nfs4Rec car);
+bool nfs4AiSlowAfterHit(const Nfs4AiWorld& w, Nfs4Rec car);                    // damaged: 10 % slower, true: the brain stops here
+int nfs4AiPursuitEvent(const Nfs4AiWorld& w);                                  // pursuit only: random 0..3
+bool nfs4AiStuckWatchdog(const Nfs4AiWorld& w, Nfs4Rec car);                   // false: car_user_reset would run (not ported)
+void nfs4AiHumansAround(const Nfs4AiWorld& w, Nfs4Rec car);                   // humans near ahead / behind, passing level car+0x698
+float nfs4AiPlannedSpeed(const Nfs4AiWorld& w, int slice);
+float nfs4AiStyleSpeedFactor(const Nfs4AiWorld& w, Nfs4Rec car);
+float nfs4AiCatchUpFactor(const Nfs4AiWorld& w, Nfs4Rec car);                  // rubber band against the leader
+float nfs4AiTrackFactor(const Nfs4AiWorld& w);
+float nfs4AiSurfaceSpeedFactor(const Nfs4AiWorld& w, Nfs4Rec car);
+void nfs4AiDesiredSpeed(const Nfs4AiWorld& w, Nfs4Rec car);                    // car+0x804 and the speed factor car+0x81c
 bool nfs4AiHeadingError(const Nfs4AiWorld& w, Nfs4Rec car);                   // heading, target direction, their difference
 
 /* one motion step of a computer driven car; false: a part not ported yet would run (the caller lets the original run) */
