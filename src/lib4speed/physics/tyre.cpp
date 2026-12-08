@@ -100,7 +100,8 @@ void slideHandler(TyreCar& car, Wheel& w)
     w.slide = w.front ? car.slideFront : car.slideRear;
     const float m10 = w.limit * w.grip;
     const float a = absf(w.slipU), b = absf(w.slipV);
-    float m1c = a <= b ? a * 0.25f + b : b * 0.25f + a;
+    float m1c = car.nfs4Friction ? float(std::sqrt(double(w.slipV) * double(w.slipV) + double(w.slipU) * double(w.slipU)))   // NFS4
+                                 : (a <= b ? a * 0.25f + b : b * 0.25f + a);
     if (m1c > m10)
     {
         float scale = fixedFeel(car) ? fromBits(0x3f333333) : 0.949999988f - driverValue(car) * 0.25f;
@@ -109,7 +110,7 @@ void slideHandler(TyreCar& car, Wheel& w)
     }
     else
         w.slide = 0.f;
-    const float cap = float(slideCap(car));
+    const float cap = car.nfs4Friction ? car.slideCapValue : float(slideCap(car));
     w.slide = w.slide <= cap ? w.slide : cap;
     const float g = tyreGrip(car);
     const float m14 = m10 - m10 * g;
