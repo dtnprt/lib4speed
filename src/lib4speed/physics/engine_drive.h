@@ -22,6 +22,7 @@ struct EngineData {
     std::array<int, 8> clutchSlipRate{};    // rpm drop per tick while the clutch slips, per gear (target rpm >= 2000)
     int clutchSlipLowRate = 200;            // the same below 2000 rpm target: NFS3 200, NFS4 125
     float dragDamage = 0.f;                 // NFS4 car+0x578: drag * (1 + 0.5 * value) (exact no-op at 0, NFS3)
+    int coastWindow = 0x7d;                 // |target - wheel rpm| below this (and target < redline - 300): no drive force; NFS3 125, NFS4 500
     int rpmFollowStep = 0xc8;               // rpm step towards the wheel rpm while accelerating with a gap > 200 / < -300: NFS3 200, NFS4 40
     std::array<float, 8> rpmPerSpeed{};     // "velocity to rpm ratio": engine rpm per m/s in each gear (negative in reverse)
     std::array<int, 8> shiftBlipUp{};       // "shift blip in rpm" (integers)

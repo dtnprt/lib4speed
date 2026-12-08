@@ -201,7 +201,7 @@ float stepEngine(const EngineData& d, const EngineInput& in, EngineState& s)
         m1c = engineTorqueAtRpm(d, over ? redline : s.rpm) * d.torqueFactor[s.gear];
         m1c = limitTorque(m1c);
         int diff = target - wheelRpm;
-        if (std::abs(diff) < 0x7d && redline - 0x12c > target)
+        if (std::abs(diff) < d.coastWindow && redline - 0x12c > target)
             diff = 0;
         const int slipRpm = s.rpm - wheelRpm;
         s.clutchSlip = 0;
