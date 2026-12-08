@@ -32,6 +32,11 @@ struct CarParams {
     float yawTorqueScale = 1;       // NFS4 multiplies the body yaw torque by 4 (car_physics_tick), NFS3 by 1
     bool nfs4WheelGrip = false;     // NFS4 speed dependent wheel grip: stiffness * (1 - damage / 2), arcade factor on all wheels, rear (v*k)*1.5 (1.75 with the air brake out)
     float bodyDamage = 0;           // NFS4 car+0x578 (grows in crashes)
+    float understeer = 1;           // NFS4 perf+0x200 (carp.txt 80): front lateral tyre force * u, rear / u
+    bool keepRearSlideOverRev = false;   // NFS4 tyre force : rear slide kept while over-revving unless the force > 10
+    bool nfs4Friction = false;      // NFS4 friction circle with per car tables (see TyreCar)
+    std::array<float, 3> gripLoss{};    // NFS4 car+0x538
+    float slideCapValue = 0;        // NFS4 car+0x544
     bool exactPlanarSpeed = false;  // NFS4 : sqrt(vz^2 + vx^2); NFS3: the approximation hypotApprox
     bool airBrake = false;          // NFS4: air brake out: car type perf+0x254 == 1 and the brake pedal car+0x54c > 0.15
     float driverGrip = 1;           // driver+0x58

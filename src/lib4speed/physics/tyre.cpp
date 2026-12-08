@@ -44,6 +44,8 @@ float atan2Turns(float y, float x)
 
 float tyreGrip(const TyreCar& c)
 {
+    if (c.nfs4Friction)
+        return c.gripLoss[size_t(c.surface >= 0 && c.surface < 3 ? c.surface : 0)];
     const float m = driverValue(c);
     const float k = -0.800000012f;
     auto curve = [&](float base, float scale, float floor_) {
@@ -129,7 +131,8 @@ void slideHandler(TyreCar& car, Wheel& w)
 void frictionCircle(TyreCar& car, Wheel& w)
 {
     const float a = absf(w.forceX), b = absf(w.forceZ);
-    const float m44 = a <= b ? b + a * 0.25f : a + b * 0.25f;
+    const float m44 = car.nfs4Friction ? float(std::sqrt(double(w.forceZ) * double(w.forceZ) + double(w.forceX) * double(w.forceX)))
+                                       : (a <= b ? b + a * 0.25f : a + b * 0.25f);
     w.slide = w.front ? car.slideFront : car.slideRear;
     float m40 = w.limit;
     const float g = tyreGrip(car);
@@ -176,10 +179,10 @@ void frictionCircle(TyreCar& car, Wheel& w)
     if (w.front == 0 && car.clutchSlip == 1)
     {
         w.slide = m44;
-        if (car.gear >= 2 && car.gear <= 3)
+        if (car.gear >= 2 && car.gear <= 3 && !car.nfs4Friction)
             w.slide = w.slide * 4.0f;
     }
-    const float cap = float(slideCap(car));
+    const float cap = car.nfs4Friction ? car.slideCapValue : float(slideCap(car));
     w.slide = w.slide <= cap ? w.slide : cap;
 }
 
@@ -260,10 +263,10 @@ void wheelForce(TyreCar& car, Wheel& w)
     {
         if (car.overRev != 0 && bits(absf(car.forwardSpeed)) < bits(0.5f))
             clamped = 0.f;
-        w.forceX = clamped * 0.800000012f;
+        w.forceX = (clamped * 0.800000012f) * car.understeer;   // * 1 is exact (NFS3)
     }
     else
-        w.forceX = clamped * 1.39999998f;
+        w.forceX = (clamped * 1.39999998f) / car.understeer;
     w.forceY = 0.f;
     w.forceZ = w.demand;
     frictionCircle(car, w);
@@ -276,7 +279,8 @@ void wheelForce(TyreCar& car, Wheel& w)
     }
     if (w.front)
         car.slideFront = w.slide;
-    else
+    else if (!car.keepRearSlideOverRev || car.overRev == 0
+             || std::fabs(std::sqrt(double(w.forceZ) * double(w.forceZ) + double(w.forceX) * double(w.forceX))) > 10.0)
         car.slideRear = w.slide;
 }
 

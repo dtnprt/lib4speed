@@ -294,7 +294,7 @@ void stepCar(const CarParams& p, const CarWorld& w, CarState& c)
         tc.surface = w.surface; tc.throttle01 = pg.controls.throttle01; tc.gear = pg.selector.state; tc.overRev = pg.overRev; tc.forwardSpeed = c.localVelocity[2]; tc.steer = pg.controls.steer;
         tc.slipRatio = c.slipRatio; tc.clutchSlip = c.engine.clutchSlip; tc.slideEvents = c.slideEvents; tc.clutchCounter = c.clutchCounter; tc.slideFront = c.slideFront; tc.slideRear = c.slideRear;
         tc.gripTick = w.gripTick; tc.rpm = c.engine.rpm; tc.gripScale = p.gripScale; tc.limitCap = p.steerScale; tc.absOn = p.absOn; tc.redline = p.engine.redlineRpm;
-        tc.driverGrip = p.driverGrip; tc.tick = p.tick; tc.arcadeRace = p.arcadeRace; tc.raceOptionFlags = p.raceOptionFlags; tc.playerCount = p.playerCount; tc.gameMode = p.gameMode;
+        tc.driverGrip = p.driverGrip; tc.tick = p.tick; tc.arcadeRace = p.arcadeRace; tc.raceOptionFlags = p.raceOptionFlags; tc.playerCount = p.playerCount; tc.gameMode = p.gameMode; tc.understeer = p.understeer; tc.keepRearSlideOverRev = p.keepRearSlideOverRev; tc.nfs4Friction = p.nfs4Friction; tc.gripLoss = p.gripLoss; tc.slideCapValue = p.slideCapValue;
         wheelForce(tc, wheel[i]);
         c.slideEvents = tc.slideEvents; c.clutchCounter = tc.clutchCounter; c.slideFront = tc.slideFront; c.slideRear = tc.slideRear;
     }

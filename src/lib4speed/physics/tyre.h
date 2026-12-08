@@ -2,6 +2,7 @@
  * Clean port (wheel force), (friction circle), (slide handler), (grip helpers) and (rotation),
  * checked against the original by orig/compare_tyre.cpp. Angles are in turns (1.0 = a full circle) with the game's own 2*pi of 6.283184714. */
 #pragma once
+#include <array>
 #include <cstdint>
 
 namespace lib4speed::physics {
@@ -48,6 +49,12 @@ struct TyreCar {
     uint8_t raceOptionFlags = 0;    // race option flags (bit 0x01 arcade, bit 0x20 arcade tyre grip)
     int playerCount = 1;
     int gameMode = 0;
+    // NFS4
+    float understeer = 1.f;     // NFS4 perf+0x200 (carp.txt 80 "understeer gradient"): front lateral force * u, rear / u (1: NFS3)
+    bool keepRearSlideOverRev = false;   // NFS4: while over-revving the rear slide is only stored when the tyre force exceeds 10
+    bool nfs4Friction = false;  // NFS4 friction circle : per car grip loss table and slide cap, exact force magnitude, clutch slide without * 4
+    std::array<float, 3> gripLoss{};    // NFS4 car+0x538: grip loss per surface (replaces tyreGrip)
+    float slideCapValue = 0.f;          // NFS4 car+0x544 (replaces slideCap)
 };
 
 /* the turn based helpers of the original (angles in turns) */
