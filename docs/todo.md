@@ -81,3 +81,11 @@ Legend: [ ] open, [x] done, [?] unclear, needs a check against the original.
   CCOR, gas only for 25 s: the car stays inside (before: 310 m off the road at 22 s). TODO: the original's walls (the HS FRD
   stores no posData: slices from polyVroadData.vroadEntry, 8 vroad points per block; which of flags[5] is NFS III's
   polyData.flags), collisions with the fixed objects (lamp posts) on NFS4.
+- NFS4 fixed objects (2026-12-09): DONE. The original (car_collide_track_objects, object_hit_kind) walks
+  the RefExtraObjects of the car's block (block record +0x5a8 count, +0x5ac records of 20 bytes, the NFS III layout) and tests
+  only (byte 0x13 & 3) != 0: 1 solid (radius word / 2), 2 knocked over (radius * 2; below a speed threshold solid), 3 the
+  second hit kind; 0 (e.g. 0xb0, the Hills lamp posts) is no obstacle. Knocked over objects: XObj header type 4 + index =
+  the block's RefExtraObject (like NFS III crosstype 4 / crossno), they fall like in NFS III. Without road quads the block
+  comes from the virtual road (8 points per block) and the neighbour blocks are tested too. Tests (Hills, CCOR, --autopilot
+  with L4S_AUTOPILOT_OFFSET): -5.8 m knocks sign 0 at 4 s, +5.8 m signs 3 and 8, -9 m stops at tree 4 (56 -> 2 km/h).
+  TODO: the speed threshold of kind 2 (11 or 0 by car+0x1f8 & 2), kind 3, the knock orientation byte (header unknown1 guessed).

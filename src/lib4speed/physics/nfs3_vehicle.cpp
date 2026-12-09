@@ -432,12 +432,16 @@ void Nfs3Vehicle::ceilingContact(glm::vec3& originG, glm::vec3& vel)
 
 void Nfs3Vehicle::objectContact(glm::vec3& originG)
 {
-    if (!m_quads || !m_quadCursor.valid())
+    if (!m_quads)
         return;
-    const int block = m_quadCursor.slice / 8;
+    // NFS4 tracks (no road quads yet): the block from the virtual road (8 points per block), its neighbours too (no cursor of the original)
+    const bool byRoad = m_quads->empty();
+    if (!byRoad && !m_quadCursor.valid())
+        return;
+    const int block = byRoad ? m_hint / 8 : m_quadCursor.slice / 8;
     for (const TrackObject& o : m_quads->objects())
     {
-        if (o.block != block)
+        if (byRoad ? std::abs(o.block - block) > 1 : o.block != block)
             continue;
         const glm::vec3 centre(o.pos.x, 0.f, o.pos.z);
         const float dx = std::fabs(o.pos.x - originG.x), dz = std::fabs(o.pos.z - originG.z);
@@ -457,6 +461,7 @@ void Nfs3Vehicle::objectContact(glm::vec3& originG)
                 const float vx = m_state.velocity[0], vz = m_state.velocity[2];
                 const int heading = int(std::floor(std::atan2(double(std::nearbyint(vx * 65536.f)), double(std::nearbyint(vz * 65536.f))) * (128.0 / 3.14159265358979323846)));
                 m_knocked.push_back({o.id, m_ticks, std::nearbyint(std::fabs(vx) + std::fabs(vz)) < 25.f ? 2 : 3, int(int8_t(uint8_t(heading & 255)))});
+                if (std::getenv("L4S_WALL_TRACE")) std::printf("OBJKNOCK %d object %d radius %.2f at %.2f %.2f %.2f\n", m_ticks, o.id, double(o.radius), double(o.pos.x), double(o.pos.y), double(o.pos.z));
                 m_impact = std::max(m_impact, 15.f);
             }
             continue;

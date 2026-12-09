@@ -268,7 +268,10 @@ static VehicleInput autopilotInput(const Nfs3Vehicle& v, const Road& road, float
     const auto at = [&](int i) -> const RoadPoint& { return road.point(size_t(road.loop() ? ((i % int(road.size())) + int(road.size())) % int(road.size()) : std::min(std::max(i, 0), int(road.size()) - 1))); };
     const float look = 9.f + 0.30f * std::fabs(v.speed());
     const int ahead = base + std::max(2, int(look / 6.f));
-    const glm::vec3 toT = at(ahead).position - v.position();
+    // L4S_AUTOPILOT_OFFSET=<metres>: the test autopilot drives this far left of the centre (negative: right; tests of roadside objects)
+    static const float offset = std::getenv("L4S_AUTOPILOT_OFFSET") ? float(std::atof(std::getenv("L4S_AUTOPILOT_OFFSET"))) : 0.f;
+    const RoadPoint& target = at(ahead);
+    const glm::vec3 toT = target.position + (aggression == 1.f ? glm::normalize(glm::cross(target.up, target.forward)) * offset : glm::vec3(0.f)) - v.position();
     const float angErr = std::atan2(glm::dot(toT, v.left()), glm::dot(toT, v.forward()));
     in.steer = std::min(std::max(angErr * 1.7f, -1.f), 1.f);
     const int farIdx = base + std::max(5, int((1.6f * std::fabs(v.speed()) + 25.f) / 6.f));

@@ -2,6 +2,7 @@
 
 #include <NFS3/NFS3Loader.h>
 #include <NFS4/PC/NFS4Loader.h>
+#include <NFS4/PC/FRD/FrdFile.h>
 #include <NFS2/GEO/GeoFile.h>
 #include <NFS3/FRD/FrdFile.h>
 #include <Shared/FSH/FshArchive.h>
@@ -373,6 +374,49 @@ bool loadScene(const std::string& trackDirectory, Scene& scene, std::string& err
                 { frdLoaded = LibOpenNFS::NFS3::FrdFile::Load(entry.path().string(), frd); break; }
             }
         }
+        LibOpenNFS::NFS4::FrdFile frd4;
+        bool frd4Loaded = false;
+        if (nfs4)   // NFS4: the fixed objects of the blocks (the RefExtraObject layout of NFS III; its type byte is LibOpenNFS's 'collision')
+        {
+            if ((frd4Loaded = LibOpenNFS::NFS4::FrdFile::Load(trackDirectory + "/tr.frd", frd4)))
+            {
+                if (getenv("L4S_DEBUG_OBJECTS"))
+                    for (size_t b = 0; b < frd4.trackBlocks.size(); ++b)
+                        for (size_t c = 0; c < frd4.trackBlocks[b].extraObjects.size(); ++c)
+                            for (const auto& h : frd4.trackBlocks[b].extraObjects[c].objectHeaders)
+                                if (h.type == 4 && h.index < frd4.trackBlocks[b].xobj.size())
+                                {
+                                    const auto& r = frd4.trackBlocks[b].xobj[h.index];
+                                    fprintf(stderr, "nfs4 xobjhdr block %zu chunk %zu type %u index %u pt %.2f %.2f %.2f ref %d %.2f %.2f %.2f coll 0x%x\n", b, c, h.type, h.index, double(h.pt.x), double(h.pt.y), double(h.pt.z),
+                                            int(r.globalno), r.pt.x / 65536.0, r.pt.y / 65536.0, r.pt.z / 65536.0, unsigned(r.collision));
+                                }
+                if (getenv("L4S_DEBUG_OBJECTS"))
+                    for (size_t v = 0; v < frd4.vroadBlocks.size(); ++v)
+                        fprintf(stderr, "nfs4 vroad %zu %.2f %.2f %.2f walls %.2f %.2f\n", v, double(frd4.vroadBlocks[v].refPt.x), double(frd4.vroadBlocks[v].refPt.y), double(frd4.vroadBlocks[v].refPt.z),
+                                double(frd4.vroadBlocks[v].leftWall), double(frd4.vroadBlocks[v].rightWall));
+                for (size_t b = 0; b < frd4.trackBlocks.size(); ++b)
+                    for (const auto& x : frd4.trackBlocks[b].xobj)
+                    {
+                        // the original (car_collide_track_objects, object_hit_kind) tests only the objects
+                        // (byte 0x13 & 3) != 0: 1 solid (radius word halved), 2 knocked over by a fast hit (radius doubled), 3 the second
+                        // kind of hit; given here as the NFS III types of the driving model (2 knocked over, 3 noise, else solid)
+                        const int kind = x.collision & 3;
+                        if (kind == 0) continue;
+                        TrackObject o;
+                        o.pos = glm::vec3(float(x.pt.x), float(x.pt.y), float(x.pt.z)) * (1.f / 65536.f);
+                        int word = int16_t(x.unknown1);
+                        if (kind == 1) word >>= 1; else if (kind == 2) word *= 2;
+                        o.radius = float(int16_t(word)) / 256.f;
+                        o.type = uint8_t(kind == 1 ? 1 : kind == 2 ? 2 : 3);
+                        o.block = int(b); o.id = int(x.globalno);
+                        scene.trackObjects.push_back(o);
+                        if (getenv("L4S_DEBUG_ROAD") && (scene.trackObjects.size() <= 12 || getenv("L4S_DEBUG_OBJECTS")))
+                            fprintf(stderr, "nfs4 object block %zu id %d type 0x%x radius %.2f at %.2f %.2f %.2f (vroad 8*block %.2f %.2f %.2f)\n", b, o.id, unsigned(o.type), double(o.radius), double(o.pos.x), double(o.pos.y), double(o.pos.z),
+                                    8 * b < frd4.vroadBlocks.size() ? double(frd4.vroadBlocks[8 * b].refPt.x) : 0.0, 8 * b < frd4.vroadBlocks.size() ? double(frd4.vroadBlocks[8 * b].refPt.y) : 0.0,
+                                    8 * b < frd4.vroadBlocks.size() ? double(frd4.vroadBlocks[8 * b].refPt.z) : 0.0);
+                    }
+            }
+        }
         glm::vec3 lo(1e30f), hi(-1e30f), sum(0);
         size_t n = 0;
         for (const LibOpenNFS::TrackBlock& block : track.trackBlocks)
@@ -501,10 +545,26 @@ bool loadScene(const std::string& trackDirectory, Scene& scene, std::string& err
             std::vector<KnockObject> knockInfo;
             {
                 size_t l = 4 * (blockIndex - 1), j = 0;
+                size_t chunk4 = 0, item4 = 0;   // NFS4: the block's own XObj chunks, in the loader's order
                 for (const auto& e : block.objects)
                 {
                     bool keep = true;
-                    if (frdLoaded && e.type == LibOpenNFS::EntityType::XOBJ)
+                    if (frd4Loaded && e.type == LibOpenNFS::EntityType::XOBJ && blockIndex - 1 < frd4.trackBlocks.size())
+                    {   // NFS4: header type 4 + index = the block's RefExtraObject (as NFS III's crosstype 4 / crossno); kind 2 is knocked over
+                        const auto& tb4 = frd4.trackBlocks[blockIndex - 1];
+                        while (chunk4 < tb4.extraObjects.size() && item4 >= tb4.extraObjects[chunk4].objectHeaders.size()) { ++chunk4; item4 = 0; }
+                        if (chunk4 < tb4.extraObjects.size())
+                        {
+                            const auto& h = tb4.extraObjects[chunk4].objectHeaders[item4++];
+                            if (h.type == 4 && h.index < tb4.xobj.size() && (tb4.xobj[h.index].collision & 3) == 2)
+                            {
+                                knockable.push_back(&e);
+                                knockInfo.push_back({int(tb4.xobj[h.index].globalno), 0u, {e.geometry.position.x, e.geometry.position.y, e.geometry.position.z}, int(int8_t(h.unknown1 & 0xff))});
+                                keep = false;
+                            }
+                        }
+                    }
+                    else if (frdLoaded && e.type == LibOpenNFS::EntityType::XOBJ)
                     {
                         while (l < frd.extraObjectBlocks.size() && j >= frd.extraObjectBlocks[l].obj.size()) { ++l; j = 0; }
                         if (l < frd.extraObjectBlocks.size())
