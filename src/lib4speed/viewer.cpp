@@ -691,7 +691,7 @@ int main(int argc, char* argv[])
                 if (!oc.paints.empty()) { backend->setPaint(oc.bodyModel, oc.paints[i % oc.paints.size()].data()); for (int w = 0; w < oc.wheels; ++w) backend->setPaint(oc.wheelModel[w], oc.paints[i % oc.paints.size()].data()); }
                 for (uint32_t r : oc.headGlowRanges) backend->setRangeEnabled(r, false);
                 for (uint32_t r : oc.tailGlowRanges) backend->setRangeEnabled(r, false);
-                for (const auto& phase : oc.sirenGlowRanges) for (uint32_t r : phase) backend->setRangeEnabled(r, false);
+                for (const auto& lamp : oc.sirenLamps) backend->setRangeEnabled(lamp.range, false);
             }
             if (useAi) aiWorld.placeOnGrid();   // the start grid of the original : every third slice, alternating columns
             if (useNfs4Ai) nfs4Ai.placeOnGrid();
@@ -1053,12 +1053,30 @@ int main(int argc, char* argv[])
             for (uint32_t r : car.headGlowRanges) backend->setRangeEnabled(r, lightsOn && lampsUp);
             for (uint32_t r : car.tailGlowRanges) backend->setRangeEnabled(r, lightsOn || (driveMode && lastInput.brake > 0.05f));   // brake lights
         }
-        for (size_t i = 0; i < scene.cars.size(); ++i)   // NFS4 police: the siren lamps flash in two phases while the siren is on (car+0x6c4 bit 4)
+        for (size_t i = 0; i < scene.cars.size(); ++i)   // NFS4 police: the siren lamps fade while the siren is on (car+0x6c4 bit 4)
         {
             const bool on = useNfs4Ai && nfs4Ai.sirenOn(i);
-            const int phase = int(virtualTime * 4.f) & 1;   // flash rate: not measured
-            for (int k = 0; k < 2; ++k)
-                for (uint32_t r : scene.cars[i].sirenGlowRanges[k]) backend->setRangeEnabled(r, on && k == phase);
+            const int t = int(virtualTime * 64.f);   // the light renderer's clock: a 128 Hz timer / 2
+            for (const auto& lamp : scene.cars[i].sirenLamps)
+            {
+                backend->setRangeEnabled(lamp.range, on);
+                if (!on) continue;
+                // p = ((t + offset) mod 2^n) / 2^n as a triangle 0..1..0; O lamps p, E lamps 1 - p; size max(x, 0.25) * 1.5
+                const int period = 1 << lamp.periodExp;
+                float p = float((t + lamp.offset) % period) / float(period) * 2.f;
+                if (p > 1.f) p = 2.f - p;
+                const float x = lamp.odd ? p : 1.f - p;
+                Vertex v[6];
+                const float cu[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
+                for (int k = 0; k < 6; ++k)
+                {
+                    v[k] = scene.vertices[lamp.firstVertex + uint32_t(k)];
+                    v[k].uv[0] = cu[k][0]; v[k].uv[1] = cu[k][1];
+                    for (int c = 0; c < 3; ++c) v[k].shade[c] = lamp.colour[c] * x;
+                    v[k].normal[0] = lamp.size * std::max(x, 0.25f) * 1.5f;
+                }
+                backend->updateVertices(lamp.firstVertex, v, 6);
+            }
         }
         const glm::mat4 view = glm::lookAt(pos, pos + forward, glm::vec3(0, 1, 0));
         std::memcpy(frame.view, glm::value_ptr(view), sizeof(frame.view));

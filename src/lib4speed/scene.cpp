@@ -1314,7 +1314,7 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
             if ((!head && !tail && !siren) || (head && inst.lamps > 0))   // pop-up cars: the headlight glow sits on the lamp pods (below)
                 continue;
             const glm::vec3 centre = dm.position * scale;
-            const float size = siren ? 0.30f : head ? 0.22f : 0.12f;
+            const float size = siren ? 0.25f : head ? 0.22f : 0.12f;
             glm::vec3 colour = head ? glm::vec3(1.0f, 0.93f, 0.75f) : glm::vec3(1.0f, 0.12f, 0.06f);
             if (siren) colour = dn[1] == 'b' ? glm::vec3(0.15f, 0.35f, 1.0f) : dn[1] == 'r' ? glm::vec3(1.0f, 0.1f, 0.05f) : glm::vec3(1.0f, 0.95f, 0.85f);
             const size_t glowFirst = scene.vertices.size();
@@ -1331,7 +1331,17 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
             }
             DrawRange glow;
             glow.always = true; glow.first = uint32_t(glowFirst); glow.count = 6; glow.model = inst.bodyModel;
-            (siren ? inst.sirenGlowRanges[dn[3] == 'e' ? 1 : 0] : head ? inst.headGlowRanges : inst.tailGlowRanges).push_back(uint32_t(scene.ranges.size()));
+            if (siren)
+            {   // the light renderer : period 2^digit 5 (default 5), offset 3 * digit 6, O / E opposite phases
+                CarInstance::SirenLamp lamp;
+                lamp.range = uint32_t(scene.ranges.size()); lamp.firstVertex = uint32_t(glowFirst);
+                lamp.colour[0] = colour.r; lamp.colour[1] = colour.g; lamp.colour[2] = colour.b; lamp.size = size;
+                lamp.odd = dn[3] != 'e';
+                lamp.periodExp = std::isdigit((unsigned char)dn[5]) ? dn[5] - '0' : 5;
+                lamp.offset = std::isdigit((unsigned char)dn[6]) ? 3 * (dn[6] - '0') : 0;
+                inst.sirenLamps.push_back(lamp);
+            }
+            else (head ? inst.headGlowRanges : inst.tailGlowRanges).push_back(uint32_t(scene.ranges.size()));
             scene.ranges.push_back(glow);
         }
         for (int l = 0; l < inst.lamps; ++l)
