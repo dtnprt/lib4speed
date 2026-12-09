@@ -65,3 +65,7 @@ Legend: [ ] open, [x] done, [?] unclear, needs a check against the original.
 - NFS4 tracks: the player's car is not stopped by the track boundary; holding only throttle it leaves the road near slice 40
   on HILLS and drives on beside the scenery (seen 2026-12-09: 310 m off the road after 22 s). Police in the viewer: patrol works,
   chases not yet tested there; no siren lights, no speech, no helicopter, no roadblock objects.
+- NFS4 cars (2026-12-09): DONE the FCE4 parts (":HB" body, ":HLFW".. wheels as turning wheels, ":O*" extras: mirrors, top,
+  chassis, driver) and the reflection map from the track's sky.qfs (CHRD). TODO: which ":O*" parts the original shows when
+  (":OL" pop-up lights, ":OT" top of convertibles, ":OD"/":OH" driver); NFS4 sky / clouds (sky.qfs CLDD etc., the NFS III code
+  reads .hrz files); the green racing line overlay is on by default.

@@ -167,13 +167,16 @@ bool loadScene(const std::string& trackDirectory, Scene& scene, std::string& err
         loadSky(trackDirectory, scene.sky);
         {   // chrome reflection map of the track for the cars
             LibOpenNFS::Shared::FshArchive skyFsh;
-            const std::filesystem::path skyPath = std::filesystem::path(trackDirectory) / "sky.fsh";
+            std::filesystem::path skyPath = std::filesystem::path(trackDirectory) / "sky.fsh";   // NFS III; NFS4: sky.qfs (QFS compressed)
+            for (const char* n : {"sky.qfs", "SKY.QFS"})
+                if (!std::filesystem::exists(skyPath)) skyPath = std::filesystem::path(trackDirectory) / n;
             if (std::filesystem::exists(skyPath) && skyFsh.Load(skyPath.string()))
                 if (const auto* chrd = skyFsh.GetTexture(std::string("CHRD")))
                 {
                     scene.carEnv.width = chrd->Width();
                     scene.carEnv.height = chrd->Height();
                     scene.carEnv.texels = chrd->ToRGBA();
+                    std::fprintf(stderr, "car reflection map: %s (%ux%u)", skyPath.filename().string().c_str(), scene.carEnv.width, scene.carEnv.height); std::fputc(10, stderr);
                 }
             if (std::filesystem::exists(skyPath) && skyFsh.TextureCount())
             {
@@ -809,7 +812,22 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
             if (total > bestVertices) { bestVertices = total; bestGroup = g; }
         }
         std::set<size_t> drawn;
-        if (!groups.empty())
+        // NFS4 (FCE4): parts named ":HB" (high body), ":HLFW" ":HRFW" ":HLRW" ":HRRW" (high wheels), ":M*" ":L*" ":T*" (lower
+        // details), ":O*" extras (chassis, mirrors, driver, top, lights); L4S_NFS4_SKIP=":OT,:OL" leaves extras out (tests)
+        const auto isNfs4Wheel = [](const std::string& n) { return n == ":HLFW" || n == ":HRFW" || n == ":HLRW" || n == ":HRRW"; };
+        bool fce4 = false;
+        for (const auto& mesh : meshes) if (mesh.name == ":HB") fce4 = true;
+        if (fce4)
+        {
+            const std::string skip = getenv("L4S_NFS4_SKIP") ? std::string(",") + getenv("L4S_NFS4_SKIP") + "," : std::string();
+            for (size_t m = 0; m < meshes.size(); ++m)
+            {
+                const std::string& n = meshes[m].name;
+                if (!skip.empty() && skip.find("," + n + ",") != std::string::npos) continue;
+                if (n == ":HB" || isNfs4Wheel(n) || n.rfind(":O", 0) == 0) drawn.insert(m);
+            }
+        }
+        else if (!groups.empty())
             drawn.insert(groups[bestGroup].begin(), groups[bestGroup].end());
         for (size_t m = 0; m < meshes.size(); ++m)
             if (lower(meshes[m].name).find("headlight") != std::string::npos)
@@ -834,7 +852,7 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
         glm::vec3 lampFront[2] = {};
         std::set<size_t> wheelParts;
         for (size_t m = 0; m < meshes.size() && wheelParts.size() < 4; ++m)
-            if (drawn.count(m) && lower(meshes[m].name).find("wheel") != std::string::npos)
+            if (drawn.count(m) && (lower(meshes[m].name).find("wheel") != std::string::npos || isNfs4Wheel(meshes[m].name)))
                 wheelParts.insert(m);
         for (size_t meshIndex = 0; meshIndex < meshes.size(); ++meshIndex)
         {
