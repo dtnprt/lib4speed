@@ -4078,7 +4078,45 @@ void roadblockAdd(const Nfs4AiWorld& w, Nfs4Rec slot, uint32_t police)
     ++slot.i(8);
     (void)w;
 }
-void roadblockPlaceObjects(const Nfs4AiWorld& w, uint32_t slot) { if (w.hostCall) w.hostCall(w, 0x408730, slot, 0, 0, 0); }
+int roadblockSlice(const Nfs4AiWorld& w, int base, int step)
+{   // base + step, wrapped
+    int s = base + step;
+    if (step >= 0) { if (s >= w.sliceCount) s -= w.sliceCount; }
+    else if (s < 0) s += w.sliceCount;
+    return s;
+}
+void roadblockPlaceObjects(const Nfs4AiWorld& w, uint32_t slotAt)
+{   // three flares 3, 5, 7 slices before the roadblock and three barriers 1, 2, 3 slices before it, across the right half
+    if (!w.propPool) { if (w.hostCall) w.hostCall(w, 0x408730, slotAt, 0, 0, 0); return; }
+    Nfs4Rec slot = w.rec(slotAt);
+    const int dir = w.reverseRaw ? 1 : -1;
+    for (int i = 0; i < 3; ++i)
+    {   // a flare at the slice centre + right * (0.1, 0.5, 0.9) * lanes right * lane width, 0.2 up
+        const int s = roadblockSlice(w, slot.i(4), dir * (2 * i + 3));
+        const float across = float(double(float(double(i) * 0.8 * 0.5 + 0.1)) * double(sliceI(w, s, 0x48)) * double(sliceF(w, s, 0x3c)));
+        Nfs4Rec flare = w.rec(slotAt + 0x2c + 0x9c * uint32_t(i));
+        flare.i(0) = 0;
+        flare.i(4) = w.tick + 100000;
+        for (int k = 0; k < 9; ++k) flare.f(8 + 4 * uint32_t(k)) = (k % 4 == 0) ? 1.f : 0.f;
+        for (int k = 0; k < 3; ++k) flare.f(0x2c + 4 * uint32_t(k)) = sliceF(w, s, 4 * uint32_t(k)) + sliceF(w, s, 0x24 + 4 * uint32_t(k)) * across;
+        flare.f(0x30) += 0.2f;
+    }
+    slot.i(0x200) = 0;
+    for (int i = 0; i < 3; ++i)
+    {   // the first barrier not in use: in use, onto the slice at (0.2, 0.5, 0.8) * lanes right * lane width
+        uint32_t obj = 0;
+        for (int k = 0; k < w.propPoolCount; ++k) if (w.rec(w.propPool[k]).b(4) == 0) { obj = w.propPool[k]; break; }
+        slot.u(0x204 + 4 * uint32_t(i)) = obj;
+        if (obj == 0) continue;
+        const int s = roadblockSlice(w, slot.i(4), dir * (i + 1));
+        Nfs4Rec b = w.rec(obj);
+        b.b(4) = 1;
+        b.i(8) = s;
+        b.f(0xc) = float(double(float(double(i) * 0.6 * 0.5 + 0.2)) * double(sliceI(w, s, 0x48)) * double(sliceF(w, s, 0x3c)));
+        b.i(0x10) = w.reverseRaw;
+        ++slot.i(0x200);
+    }
+}
 }
 
 bool nfs4AiDispatchRoadblockHere(const Nfs4AiWorld& w, Nfs4Rec police)

@@ -161,6 +161,10 @@ struct Nfs4AiWorld
     const uint32_t* humanSlotCars = nullptr;   // the list counted by humanSlots
     int32_t policeModel16 = -1;            // the model id of the game's car 0x16 ((0x16)): police of it get no car+0x6c5 bit 1
     uint32_t roadblocks = 0;               // 4 roadblock records of 0x210 : +0 state, +4 slice, +8 cars, +0xc car list, +0x200 objects
+    /* the roadblock objects: flares in the slot (+0x2c + 0x9c * i: +4 end tick, +8 3x3 axes, +0x2c position) and barriers
+       from this pool (Hot Pursuit: 6 records, +4 in use, +8 slice, +0xc offset across, +0x10 reversed). Without a pool: hostCall */
+    const uint32_t* propPool = nullptr;
+    int propPoolCount = 0;
     int32_t* policeScratch = nullptr;      // 5 dwords: target moving, target same way, slice distance, lane side, ahead xor way
     const uint32_t* radioEventBits = nullptr;   // per radio event the bit it keeps in a car's car+0x5ac
     const uint8_t* policeData = nullptr;   // spawn points 8 x 20 bytes, +0x140 per police a bit mask of the racers it radioed about

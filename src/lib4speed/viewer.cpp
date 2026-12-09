@@ -461,6 +461,14 @@ int main(int argc, char* argv[])
                 if (addNfs3Car(scene, (nfs4Cars / "TRAFFIC" / "PURSUIT" / m).string(), carPos, scene.startForward, scene.startUp, error)) ++policeCars;
                 else std::fprintf(stderr, "police load failed (%s): %s\n", m.c_str(), error.c_str());
             }
+            if (policeCars > 0)
+            {   // the roadblock props: 6 barriers (hay bales on Hometown and Country, track ids 10 / 14; else medians) and 12 flares
+                std::string tn = std::filesystem::path(trackDir).filename().string();
+                for (char& ch : tn) ch = char(std::tolower((unsigned char)ch));
+                const std::string barrier = tn == "hometown" || tn == "country" ? "haybale" : "median";
+                if (!addNfs4Props(scene, (nfs4Cars.parent_path() / "GAMEART").string(), barrier, 6, 12, error))
+                    std::fprintf(stderr, "roadblock props: %s\n", error.c_str());
+            }
         }
     }
     if (const char* sheet = SDL_getenv("L4S_DUMP_TEXSHEET"))   // contact sheet of all texture layers (debug)
@@ -801,7 +809,7 @@ int main(int argc, char* argv[])
         if (shotAt > 0.f) dt = 1.f / 60.f;   // reproducible steps
         virtualTime += dt;
 
-        const glm::vec3 forward(std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch));
+        glm::vec3 forward(std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch));
         const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0, 1, 0)));
         const bool* realKeys = SDL_GetKeyboardState(nullptr);
         static bool keyCopy[SDL_SCANCODE_COUNT];
@@ -1055,6 +1063,62 @@ int main(int argc, char* argv[])
             for (uint32_t r : car.headGlowRanges) backend->setRangeEnabled(r, lightsOn && lampsUp);
             for (uint32_t r : car.tailGlowRanges) backend->setRangeEnabled(r, lightsOn || (driveMode && lastInput.brake > 0.05f));   // brake lights
         }
+        if (!scene.props.empty())
+        {   // the roadblock flares and barriers where the AI put them
+            static std::vector<TrackObject> propObstacles;   // the barriers as solid circles for the cars (game coordinates)
+            vehicle.setMovingObjects(&propObstacles);
+            for (auto& o : opps) if (o) o->setMovingObjects(&propObstacles);
+            propObstacles.clear();
+            std::vector<bool> shown(scene.props.size(), false);
+            if (useNfs4Ai)
+                for (const auto& p : nfs4Ai.props())
+                {
+                    int nth = p.index;
+                    size_t at = scene.props.size();
+                    for (size_t k = 0; k < scene.props.size(); ++k)
+                        if (scene.props[k].barrier == p.barrier && nth-- == 0) { at = k; break; }
+                    if (at == scene.props.size()) continue;
+                    const glm::vec3 f = glm::normalize(glm::vec3(p.forward[0], p.forward[1], p.forward[2])), u0 = glm::normalize(glm::vec3(p.up[0], p.up[1], p.up[2]));
+                    const glm::vec3 left = glm::normalize(glm::cross(u0, f)), u = glm::cross(f, left);
+                    glm::mat4 m(1.f);
+                    // barriers are bodies in the original that settle on the road: here they stand on it (the model is built round its centre)
+                    const glm::vec3 base = glm::vec3(p.pos[0], p.pos[1], p.pos[2]) + (p.barrier ? u * -scene.props[at].lo[1] : glm::vec3(0.f));
+                    m[0] = glm::vec4(left, 0.f); m[1] = glm::vec4(u, 0.f); m[2] = glm::vec4(f, 0.f); m[3] = glm::vec4(base, 1.f);
+                    backend->setModelMatrix(scene.props[at].model, glm::value_ptr(m));
+                    shown[at] = true;
+                    if (p.barrier)
+                    {   // circles along the long side of the box (the original moves the barriers as bodies: not ported)
+                        const PropInstance& pr = scene.props[at];
+                        const glm::vec3 lo(pr.lo[0], pr.lo[1], pr.lo[2]), hi(pr.hi[0], pr.hi[1], pr.hi[2]), mid = (lo + hi) * 0.5f, half = (hi - lo) * 0.5f;
+                        const bool alongX = half.x >= half.z;
+                        const float radius = std::max(0.3f, alongX ? half.z : half.x), length = alongX ? half.x : half.z;
+                        const int n = std::max(1, int(std::ceil(length / radius)));
+                        for (int k = 0; k < n; ++k)
+                        {
+                            const float t = n == 1 ? 0.f : -length + radius + (2.f * (length - radius)) * float(k) / float(n - 1);
+                            const glm::vec3 local = mid + (alongX ? glm::vec3(t, 0, 0) : glm::vec3(0, 0, t));
+                            const glm::vec3 w = glm::vec3(m * glm::vec4(local, 1.f));
+                            TrackObject o;
+                            o.pos = glm::vec3(-w.x, w.y, w.z);
+                            o.radius = radius;
+                            o.type = 1;
+                            o.id = 900000 + int(at) * 16 + k;
+                            propObstacles.push_back(o);
+                        }
+                    }
+                }
+            for (size_t k = 0; k < scene.props.size(); ++k) backend->setRangeEnabled(scene.props[k].range, shown[k]);
+            static size_t lastShown = 0;
+            const size_t nShown = size_t(std::count(shown.begin(), shown.end(), true));
+            if (nShown != lastShown && SDL_getenv("L4S_AI_TRACE"))
+            {
+                std::printf("t %5.1f s  roadblock props shown %zu\n", double(virtualTime), nShown);
+                for (const auto& p : nfs4Ai.props())
+                    std::printf("  prop %s %d at %.1f %.1f %.1f, %.0f m from the player\n", p.barrier ? "barrier" : "flare", p.index, double(p.pos[0]), double(p.pos[1]), double(p.pos[2]),
+                                double(glm::length(glm::vec3(p.pos[0], p.pos[1], p.pos[2]) - vehicle.position())));
+            }
+            lastShown = nShown;
+        }
         for (size_t i = 0; i < scene.cars.size(); ++i)   // NFS4 police: the siren lamps fade while the siren is on (car+0x6c4 bit 4)
         {
             const bool on = useNfs4Ai && nfs4Ai.sirenOn(i);
@@ -1078,6 +1142,15 @@ int main(int argc, char* argv[])
                     v[k].normal[0] = lamp.size * std::max(x, 0.25f) * 1.5f;
                 }
                 backend->updateVertices(lamp.firstVertex, v, 6);
+            }
+        }
+        if (const char* at = SDL_getenv("L4S_CAM_AT"))
+        {   // L4S_CAM_AT=x,y,z,tx,ty,tz (test): a fixed camera at x,y,z looking at tx,ty,tz
+            float c[6];
+            if (std::sscanf(at, "%f,%f,%f,%f,%f,%f", &c[0], &c[1], &c[2], &c[3], &c[4], &c[5]) == 6)
+            {
+                pos = glm::vec3(c[0], c[1], c[2]);
+                forward = glm::normalize(glm::vec3(c[3], c[4], c[5]) - pos);
             }
         }
         const glm::mat4 view = glm::lookAt(pos, pos + forward, glm::vec3(0, 1, 0));

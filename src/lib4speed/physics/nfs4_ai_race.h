@@ -38,6 +38,9 @@ public:
     bool policeCar(size_t slot) const { return slot < m_cars.size() && m_cars[slot].police; }
     bool sirenOn(size_t slot) const { return slot < m_cars.size() && m_cars[slot].police && (const_cast<Nfs4AiRace*>(this)->rec(m_cars[slot].rec).b(0x6c4) & 0x10) != 0; }   // car+0x6c4 bit 4
     /* the police pull the car over (states 5 and 6): the application takes the controls away and brakes */
+    /* the roadblock objects in viewer coordinates: flares and barriers (the pool of 6, Median or HayBale) */
+    struct Prop { bool barrier = false; int index = 0; float pos[3] = {}, forward[3] = {0, 0, 1}, up[3] = {0, 1, 0}; };
+    std::vector<Prop> props();
     uint32_t humanState(size_t slot) const { return slot < m_cars.size() ? const_cast<Nfs4AiRace*>(this)->rec(m_cars[slot].rec).u(0x688) : 0u; }
     bool heldByPolice(size_t slot) const { const uint32_t s = humanState(slot); return s == 5 || s == 6; }
     void placeOnGrid();            // the original's grid (measured): a car every 3 slices before the line, alternating sides, the player at the back
@@ -67,6 +70,7 @@ private:
     std::vector<uint8_t> m_mem;    // all records and globals (references are offsets into it; 0 is no record)
     uint32_t m_used = 0x100;
     std::vector<uint8_t> m_slices; // the virtual road: 0x54 bytes per slice, as in TR.FRD
+    uint32_t m_propPool[6] = {};   // the barrier records
     std::vector<uint8_t> m_speedFile;   // planned speeds (byte per 2 slices), lanes (byte per slice), racing line (float per slice)
     std::vector<Car> m_cars;
     Nfs4AiWorld m_w;

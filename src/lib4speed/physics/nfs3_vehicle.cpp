@@ -439,10 +439,13 @@ void Nfs3Vehicle::objectContact(glm::vec3& originG)
     if (!byRoad && !m_quadCursor.valid())
         return;
     const int block = byRoad ? m_hint / 8 : m_quadCursor.slice / 8;
+    std::vector<const TrackObject*> list;
     for (const TrackObject& o : m_quads->objects())
+        if (byRoad ? std::abs(o.block - block) <= 1 : o.block == block) list.push_back(&o);
+    if (m_movingObjects) for (const TrackObject& o : *m_movingObjects) list.push_back(&o);
+    for (const TrackObject* op : list)
     {
-        if (byRoad ? std::abs(o.block - block) > 1 : o.block != block)
-            continue;
+        const TrackObject& o = *op;
         const glm::vec3 centre(o.pos.x, 0.f, o.pos.z);
         const float dx = std::fabs(o.pos.x - originG.x), dz = std::fabs(o.pos.z - originG.z);
         const float distance = std::max(dx, dz) + 0.25f * std::min(dx, dz);

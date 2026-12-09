@@ -98,6 +98,13 @@ struct RoadPointData {
     uint8_t limitFlags = 0;   // record byte 0x0e
 };
 
+/* a movable prop (NFS4 roadblock flare or barrier): its own model matrix and draw range, hidden until the application places it */
+struct PropInstance {
+    bool barrier = false;
+    uint32_t model = 0, range = 0;
+    float lo[3] = {}, hi[3] = {};   // the model's bounding box (model space)
+};
+
 struct Scene {
     std::string name;
     std::vector<Vertex> vertices;       // triangle list
@@ -117,6 +124,7 @@ struct Scene {
     std::vector<TrackSlice> trackSlices;
     std::vector<TrackObject> trackObjects;
     std::vector<KnockObject> knockObjects;
+    std::vector<PropInstance> props;
     SkyParams sky;
     CarTextures carTex;
     EnvMap carEnv;
@@ -136,6 +144,9 @@ void setCarTextureScale(int factor);
 void setNfs2CarDonor(const std::string& nfs4CarDirectory);
 bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float position[3], const float forward[3], const float up[3], std::string& error);
 
+/* NFS4 roadblock props from DATA/GAMEART: `barriers` copies of <barrier>.fce (MEDIAN or HAYBALE) and `flares` of FLARE.fce, with their
+   .art textures (call after the cars: they take car texture layers) */
+bool addNfs4Props(Scene& scene, const std::string& gameartDirectory, const std::string& barrier, int barriers, int flares, std::string& error);
 /* loads gamedata/tracks/trkNNN (NFS III). Returns false and fills `error` on failure. */
 bool loadNfs3Scene(const std::string& trackDirectory, Scene& scene, std::string& error);
 /* NFS4 (High Stakes) track folder (DATA/TRACKS/<name>, TR.FRD): geometry, textures and the virtual road; no slices, objects yet */

@@ -32,6 +32,8 @@ public:
     void setManualGearbox(bool manual) { m_manual = manual; }   // before init()
     bool manualGearbox() const { return m_manual; }
     void setTrackQuads(const TrackQuads* quads) { m_quads = quads; m_quadCursor = {}; }   // the walls: edges of the road polygons
+    /* solid objects that move (NFS4 roadblock barriers, game coordinates): tested like the track's solid objects, in every block */
+    void setMovingObjects(const std::vector<TrackObject>* objects) { m_movingObjects = objects; }
     void step(float dt, const VehicleInput& input);
     /* parity (see ../parity.h): starts from the state of the original's trace record, runs exactly one 32 Hz tick with the controller bytes of that tick, samples the state before a tick */
     void parityInit(const ParityRecord& start);
@@ -151,6 +153,7 @@ private:
     physics::CarWorld m_world;
     const Road* m_road = nullptr;
     const TrackQuads* m_quads = nullptr;
+    const std::vector<TrackObject>* m_movingObjects = nullptr;
     TrackQuads::Cursor m_quadCursor;     // the quad under the car (car+0xc)
     const Ground* m_ground = nullptr;
     glm::vec3 m_originG{0};              // car+0x98: the car origin in game coordinates, the position state (storing the ground point instead would round it anew every tick)

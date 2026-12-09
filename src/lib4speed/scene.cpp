@@ -3,6 +3,7 @@
 #include <NFS3/NFS3Loader.h>
 #include <NFS4/PC/NFS4Loader.h>
 #include <NFS4/PC/FRD/FrdFile.h>
+#include <NFS4/PC/FCE/FceFile.h>
 #include <NFS2/GEO/GeoFile.h>
 #include <NFS3/FRD/FrdFile.h>
 #include <Shared/FSH/FshArchive.h>
@@ -1374,6 +1375,94 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
         error = e.what();
         return false;
     }
+}
+
+namespace {
+std::string findNoCase(const std::string& dir, const std::string& name)
+{   // a file of the folder by its name in any case; empty if missing
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(dir, ec))
+    {
+        auto low = [](std::string t) { for (char& c : t) c = char(std::tolower((unsigned char)c)); return t; };
+        if (low(e.path().filename().string()) == low(name)) return e.path().string();
+    }
+    return {};
+}
+}
+
+bool addNfs4Props(Scene& scene, const std::string& gameartDirectory, const std::string& barrier, int barriers, int flares, std::string& error)
+{
+    if (scene.carTex.layers == 0) { error = "props need the car texture layers"; return false; }
+    const uint32_t tw = scene.carTex.width, th = scene.carTex.height;
+    for (int kind = 0; kind < 2; ++kind)
+    {
+        const std::string base = kind == 0 ? barrier : "flare";
+        const std::string fcePath = findNoCase(gameartDirectory, base + ".fce"), artPath = findNoCase(gameartDirectory, base + ".art");
+        LibOpenNFS::NFS4::FceFile fce;
+        if (fcePath.empty() || !LibOpenNFS::NFS4::FceFile::Load(fcePath, fce)) { error = "cannot read " + base + ".fce in " + gameartDirectory; return false; }
+        // .art: width, height (uint32), then BGRA texels, top row first (stretched over one car texture layer)
+        std::vector<uint8_t> tex(size_t(tw) * th * 4, 255);
+        {
+            std::ifstream f(artPath, std::ios::binary);
+            uint32_t aw = 0, ah = 0;
+            f.read(reinterpret_cast<char*>(&aw), 4); f.read(reinterpret_cast<char*>(&ah), 4);
+            const bool sized = f && aw > 0 && ah > 0 && aw <= 4096 && ah <= 4096;
+            std::vector<uint8_t> art(sized ? size_t(aw) * ah * 4 : 0);
+            if (sized) f.read(reinterpret_cast<char*>(art.data()), std::streamsize(art.size()));
+            if (sized && f)
+                for (uint32_t y = 0; y < th; ++y)
+                    for (uint32_t x = 0; x < tw; ++x)
+                    {
+                        const uint8_t* src = &art[(size_t(y * ah / th) * aw + x * aw / tw) * 4];
+                        uint8_t* dst = &tex[(size_t(y) * tw + x) * 4];
+                        dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = 255;
+                    }
+        }
+        const uint32_t layer = scene.carTex.layers++;
+        scene.carTex.texels.insert(scene.carTex.texels.end(), tex.begin(), tex.end());
+        const int copies = kind == 0 ? barriers : flares;
+        for (int c = 0; c < copies; ++c)
+        {
+            PropInstance prop;
+            prop.barrier = kind == 0;
+            prop.model = uint32_t(scene.models.size());
+            scene.models.push_back(scene.models.front());
+            const size_t first = scene.vertices.size();
+            for (uint32_t pi = 0; pi < fce.nParts && pi < fce.carParts.size(); ++pi)
+            {
+                const auto& part = fce.carParts[pi];
+                for (const auto& t : part.triangles)
+                {
+                    static const int order[3] = {0, 2, 1};   // x is mirrored: the winding turns round
+                    for (int k : order)
+                    {
+                        const uint32_t vi = t.vertex[k];
+                        if (vi >= part.vertices.size()) continue;
+                        const glm::vec3 p = part.vertices[vi] + fce.partCoords[pi];
+                        Vertex v{};
+                        v.pos[0] = -p.x; v.pos[1] = p.y; v.pos[2] = p.z;
+                        v.uv[0] = t.uvTable[k]; v.uv[1] = t.uvTable[3 + k];
+                        v.shade[0] = v.shade[1] = v.shade[2] = v.shade[3] = 1.f;
+                        if (vi < part.normals.size()) { const glm::vec3 n = glm::normalize(part.normals[vi]); v.normal[0] = -n.x; v.normal[1] = n.y; v.normal[2] = n.z; }
+                        v.layer = layer | ((0x4000u | 0x0400u) << 16);   // car texture layer, no chrome
+                        scene.vertices.push_back(v);
+                    }
+                }
+            }
+            for (int k = 0; k < 3; ++k) { prop.lo[k] = 1e9f; prop.hi[k] = -1e9f; }
+            for (size_t vi = first; vi < scene.vertices.size(); ++vi)
+                for (int k = 0; k < 3; ++k) { prop.lo[k] = std::min(prop.lo[k], scene.vertices[vi].pos[k]); prop.hi[k] = std::max(prop.hi[k], scene.vertices[vi].pos[k]); }
+            if (getenv("L4S_DEBUG_CAR") && c == 0)
+                fprintf(stderr, "prop %s: %zu triangles, box %.2f %.2f %.2f .. %.2f %.2f %.2f\n", base.c_str(), (scene.vertices.size() - first) / 3, double(prop.lo[0]), double(prop.lo[1]), double(prop.lo[2]), double(prop.hi[0]), double(prop.hi[1]), double(prop.hi[2]));
+            DrawRange r;
+            r.always = true; r.first = uint32_t(first); r.count = uint32_t(scene.vertices.size() - first); r.model = prop.model;
+            prop.range = uint32_t(scene.ranges.size());
+            scene.ranges.push_back(r);
+            scene.props.push_back(prop);
+        }
+    }
+    return true;
 }
 
 } // namespace lib4speed

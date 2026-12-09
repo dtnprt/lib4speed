@@ -219,6 +219,9 @@ bool Nfs4AiRace::init(const std::string& trackFolder, bool reverse, int skill, s
         w.carEventFree = reinterpret_cast<uint32_t*>(m_mem.data() + events + 32 * 12);
         w.bustsToWin = 999;
         w.ticketsToLose = 3;    // not measured (set by the game's Hot Pursuit option)
+        for (uint32_t& b : m_propPool) b = alloc(0x20);   // the Hot Pursuit barrier pool (6)
+        w.propPool = m_propPool;
+        w.propPoolCount = 6;
         w.bustViewMode = 0;
         w.heliCount = 0;        // no helicopter here
     }
@@ -707,6 +710,50 @@ void Nfs4AiRace::placeCallback(const Nfs4AiWorld& w, Nfs4Rec car, int slice, con
     c->placed = true;
     self->writeRecord(*c);
     self->trackPosition(*c);
+}
+
+std::vector<Nfs4AiRace::Prop> Nfs4AiRace::props()
+{
+    std::vector<Prop> out;
+    const int n = m_w.sliceCount;
+    if (n <= 0 || m_w.roadblocks == 0) return out;
+    auto slice = [&](int s) { return reinterpret_cast<const float*>(m_slices.data() + size_t(((s % n) + n) % n) * 0x54); };
+    auto put = [](float* to, const glm::vec3& v) { to[0] = -v.x; to[1] = v.y; to[2] = v.z; };   // game -> viewer: x mirrored
+    for (uint32_t k = 0; k < 4; ++k)
+    {   // the flares of a roadblock in place (state 1)
+        Nfs4Rec slot = rec(m_w.roadblocks + 0x210 * k);
+        if (slot.i(0) != 1) continue;
+        const float* sl = slice(slot.i(4));
+        for (uint32_t i = 0; i < 3; ++i)
+        {
+            Nfs4Rec flare = rec(m_w.roadblocks + 0x210 * k + 0x2c + 0x9c * i);
+            if (flare.i(4) == 0) continue;
+            Prop p;
+            p.index = int(k * 3 + i);
+            put(p.pos, glm::vec3(flare.f(0x2c), flare.f(0x30), flare.f(0x34)));
+            put(p.forward, glm::normalize(glm::vec3(sl[6], sl[7], sl[8])));
+            put(p.up, glm::normalize(glm::vec3(sl[3], sl[4], sl[5])));
+            out.push_back(p);
+        }
+    }
+    for (int i = 0; i < 6; ++i)
+    {   // the barriers in use: on their slice at the offset across, facing along the road
+        Nfs4Rec b = rec(m_propPool[i]);
+        if (b.b(4) == 0) continue;
+        const float* sl = slice(b.i(8));
+        const glm::vec3 centre(sl[0], sl[1], sl[2]), up = glm::normalize(glm::vec3(sl[3], sl[4], sl[5]));
+        glm::vec3 fwd = glm::normalize(glm::vec3(sl[6], sl[7], sl[8]));
+        const glm::vec3 right = glm::normalize(glm::vec3(sl[9], sl[10], sl[11]));
+        if (b.i(0x10)) fwd = -fwd;
+        Prop p;
+        p.barrier = true;
+        p.index = i;
+        put(p.pos, centre + right * b.f(0xc));
+        put(p.forward, fwd);
+        put(p.up, up);
+        out.push_back(p);
+    }
+    return out;
 }
 
 void Nfs4AiRace::setConditions(bool night, bool weather)
