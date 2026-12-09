@@ -1099,7 +1099,7 @@ void Nfs3Vehicle::tick(const VehicleInput& in)
         m_originG = originG;
         m_pos = toGame(originG) - m_up * m_half[1];
     }
-    if (oldWalls) collideWalls();
+    if (oldWalls || !m_quads || m_quads->empty()) collideWalls();   // NFS4 tracks: no road quads yet (the HS FRD has no posData), the walls of the virtual road
     ++m_ticks;
     countLaps();
     if (std::getenv("L4S_PHYS_TRACE"))

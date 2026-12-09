@@ -76,3 +76,8 @@ Legend: [ ] open, [x] done, [?] unclear, needs a check against the original.
   255 transparent; model origin on the ground; wheels = rim block + tyre block, vertices away from the block position.
   TODO: the texture placement bits 0x8 0x10 0x40 0x80 (not checked: the tyre treads look wrong), the SE's own colour table,
   NFS II physics from the car's .DAT/.DES instead of a donor, the lower detail parts.
+- NFS4 track boundary (2026-12-09): DONE as a stand-in: without road quads (NFS4) the car uses the walls of the virtual
+  road (vroad leftWall / rightWall, ~11.7 m on Hills; Nfs3Vehicle::collideWalls, before only with L4S_OLD_WALLS). Test: Hills,
+  CCOR, gas only for 25 s: the car stays inside (before: 310 m off the road at 22 s). TODO: the original's walls (the HS FRD
+  stores no posData: slices from polyVroadData.vroadEntry, 8 vroad points per block; which of flags[5] is NFS III's
+  polyData.flags), collisions with the fixed objects (lamp posts) on NFS4.
