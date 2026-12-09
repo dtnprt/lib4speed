@@ -99,6 +99,7 @@ bool SoundBank::load(const std::vector<uint8_t>& b)
             const int n = b[o++];
             int64_t v = 0;
             for (int k = 0; k < n && o < b.size(); ++k) v = v << 8 | b[o++];
+            if (n > 0 && n < 8 && (v >> (8 * n - 1)) & 1) v -= int64_t(1) << (8 * n);   // signed: the fine tune (0x10) is negative in places
             if (tag >= 0x80) sample[tag] = v;
             else (inZone ? zone : patch)[tag] = v;
         }

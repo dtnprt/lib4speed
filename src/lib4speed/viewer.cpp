@@ -309,7 +309,7 @@ int main(int argc, char* argv[])
     std::vector<int> nfs4TrafficIds;   // NFS4: the model ids of the traffic cars (the last trafficCars of scene.cars)
     int policeCars = 0;    // NFS4: police cars after the traffic (L4S_POLICE=<n>, TRAFFIC/PURSUIT/<model>)
     std::string carDirForSound;
-    float soundRedline = 6000.f;
+    float soundRedline = 6000.f, soundIdle = 900.f;
     bool manual = false;
     float shotAt = 0.f;   // --shot-at <s>: fixed 1/60 s steps, screenshot at this virtual time (with L4S_DRIVE_SCRIPT="UP:0-12,LEFT:6-8" for scripted key presses)   // --free: no driving model, the car only stands (wheel demo keys)
     bool lightsOn = false;   // key L: lights on/off, the pop-up headlights of the Corvette, F355 and Diablo go up and down
@@ -622,7 +622,9 @@ int main(int argc, char* argv[])
         {
             ground.build(scene.groundTriangles, scene.groundNormals, scene.groundSurface, scene.groundOrigins);
             soundRedline = float(spec.redlineRpm);
-            if (sound.active() || SDL_getenv("L4S_SOUND_DUMP")) sound.loadCar(carDirForSound);
+            soundIdle = float(spec.minRpm);
+            if (sound.active() || SDL_getenv("L4S_SOUND_DUMP"))
+                if (!sound.loadNfs4Car(carDirForSound)) sound.loadCar(carDirForSound);   // NFS4: careng.bnk + tables in CAR.VIV
             vehicle.setManualGearbox(manual || getenv("L4S_MANUAL") != nullptr);
             vehicle.init(spec, &road, road.point(0).position, road.point(0).forward, &ground);
             trackQuads.set(scene.trackQuads, scene.trackSlices);
@@ -932,6 +934,14 @@ int main(int argc, char* argv[])
                     SoundParams sp;
                     sp.rpm = vehicle.rpm(); sp.redline = soundRedline; sp.throttle = lastInput.throttle; sp.speed = vehicle.speed();
                     sp.pedal = vehicle.pedalByte(); sp.airTicks = vehicle.airTicks();
+                    {   // the listener of the NFS4 engine tables: the camera of the last frame
+                        const glm::vec3 d = vehicle.position() - pos;
+                        const float len = glm::length(d);
+                        sp.idleRpm = soundIdle;
+                        sp.interior = !freeCam && !camViews[camMode].chase;
+                        sp.listenerDist = len;
+                        sp.listenerBehind = len > 1e-3f ? glm::dot(d, vehicle.forward()) / len : 0.f;
+                    }
                     for (int a = 0; a < 2; ++a) { const auto ts = vehicle.tyreSound(a); sp.tyreSound[a] = ts.sound; sp.tyreStrength[a] = ts.strength; }
                     sp.tyreSlide = vehicle.airborne() ? 0.f : std::min(1.f, std::max(0.f, std::max(vehicle.slideFront(), vehicle.slideRear()) - 2.f) / 6.f) * std::min(1.f, std::max(0.f, std::fabs(vehicle.speed()) - 6.f) / 10.f);
                     sp.impact = vehicle.takeImpact(); sp.airborne = vehicle.airborne();

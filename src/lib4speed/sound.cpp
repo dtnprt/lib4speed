@@ -1,5 +1,7 @@
 #include "sound.h"
 
+#include <cstring>
+#include <filesystem>
 #include <fstream>
 #include "physics/original_data.h"
 
@@ -64,6 +66,128 @@ bool SoundEngine::loadCar(const std::string& carDir)
     return true;
 }
 
+bool SoundEngine::loadNfs4Car(const std::string& carDir)
+{
+    const std::string viv = carDir + "/CAR.VIV";
+    auto bank = std::make_shared<SoundBank>();
+    std::vector<uint8_t> tables[2] = {readFromViv(viv, "careng.ctb"), readFromViv(viv, "careng.ltb")};   // table 0 = ctb, 1 = ltb
+    if (!bank->load(readFromViv(viv, "careng.bnk"))) return false;
+    for (std::vector<uint8_t>& t : tables)
+    {   // "CRDl" version 2: 8 sample ids at 0x20, 8 offsets (each from its own place) of the volume curves at 0x128 and of the
+        // bend curves at 0x148, 512 bytes each
+        if (t.size() < 0x168 || std::memcmp(t.data(), "CRDl", 4) != 0 || t[4] != 2) return false;
+        for (int i = 0; i < 16; ++i)
+        {
+            const size_t at = 0x128 + 4 * size_t(i);
+            uint32_t rel; std::memcpy(&rel, &t[at], 4);
+            if (int8_t(t[0x20 + size_t(i & 7)]) >= 0 && at + size_t(rel) + 512 > t.size()) return false;
+        }
+    }
+    // the fade curve is in nfs4.exe (the game folder above DATA/CARS/<NAME>); without it an equal-power fade
+    uint8_t gain[128];
+    for (int i = 0; i < 128; ++i) gain[i] = uint8_t(std::lrint(127.0 * std::sin(1.5707963267948966 * i / 127.0)));
+    {
+        std::error_code ec;
+        const std::filesystem::path game = std::filesystem::canonical(std::filesystem::path(carDir), ec).parent_path().parent_path().parent_path();
+        std::vector<uint8_t> exe;
+        for (const auto& e : std::filesystem::directory_iterator(game, ec))
+        {
+            std::string n = e.path().filename().string();
+            for (char& c : n) c = char(std::tolower(static_cast<unsigned char>(c)));
+            if (n != "nfs4.exe") continue;
+            std::ifstream f(e.path(), std::ios::binary);
+            exe.assign(std::istreambuf_iterator<char>(f), {});
+        }
+        bool found = false;
+        if (exe.size() > 0x400 && exe[0] == 'M' && exe[1] == 'Z')
+        {
+            auto u32 = [&exe](size_t o) { uint32_t v = 0; if (o + 4 <= exe.size()) std::memcpy(&v, &exe[o], 4); return v; };
+            auto u16 = [&exe](size_t o) { uint16_t v = 0; if (o + 2 <= exe.size()) std::memcpy(&v, &exe[o], 2); return v; };
+            const size_t pe = u32(0x3c);
+            const uint32_t base = u32(pe + 52), want = 0x5aed80;
+            size_t sec = pe + 24 + u16(pe + 20);
+            for (int i = 0; i < u16(pe + 6); ++i, sec += 40)
+            {
+                const uint32_t va = base + u32(sec + 12), rawSize = u32(sec + 16), raw = u32(sec + 20);
+                if (want < va || want + 128 > va + rawSize || size_t(raw) + (want - va) + 128 > exe.size()) continue;
+                const uint8_t* g = &exe[size_t(raw) + (want - va)];
+                if (g[0] == 0 && g[127] == 127 && g[64] > 64) { std::memcpy(gain, g, 128); found = true; }
+            }
+        }
+        if (!found) SDL_Log("sound: nfs4.exe not found or not recognised in %s, plain fade curve", game.string().c_str());
+    }
+    if (m_stream) SDL_LockAudioStream(m_stream);
+    m_n4Bank = bank;
+    m_n4Table[0] = std::move(tables[0]); m_n4Table[1] = std::move(tables[1]);
+    std::memcpy(m_n4Gain, gain, 128);
+    for (int j = 0; j < 16; ++j) { m_n4On[j] = false; m_n4Vol[j] = 0; m_n4Run[j] = 0; m_n4Sample[j] = int8_t(m_n4Table[j >> 3][0x20 + size_t(j & 7)]); }
+    m_voices.clear(); m_bank.reset();
+    if (m_stream) SDL_UnlockAudioStream(m_stream);
+    return true;
+}
+
+/* one tick of the NFS4 engine: the caller's part of (rpm index, levels), the setter and the mixer .
+   bend: the rpm * 127 / (redline + 2000) of the caller, 0..100; throttle: the smoothed pedal, 0..127 */
+void SoundEngine::tickNfs4(const SoundParams& p, int bend, int throttle)
+{
+    const int dist = p.interior ? 0 : int(std::max(0.f, p.listenerDist));
+    const int dist2 = dist * dist;                       // squared
+    constexpr int range = 0x15f9;                        // 75 m squared
+    const int near = dist2 < range ? (range - dist2) * 127 / range : 0;
+    const int loud = 127 * std::min(std::max((bend + 0x28) * near / 128, 0), 127) >> 7;
+    const int level = std::min(std::max(p.carLevel, 0), 127);
+    int extra = 0;                                        // closer than 7 m the engine gains up to half its level, inside all of the rest
+    if (p.interior) extra = 127 - level;
+    else if (dist2 > 0 && dist2 <= 0x31) extra = (level >> 1) * (0x31 - dist2) / 0x31;
+    if (extra + level > 127) extra = 127 - level;
+    constexpr int engineVolume = 127;                    // the engine volume of the options
+    const int master = (level + extra) * engineVolume * loud >> 14;
+    // the rpm index: k * (rpm - idle / 2) * 512 / (150 * redline), k = 115
+    const int rpm = int(p.rpm), idle = int(p.idleRpm), redline = std::max(1, int(p.redline));
+    const int index = std::min(std::max(115 * ((rpm - (idle >> 1)) << 9) / ((redline + (redline >> 1)) * 100), 0), 0x1ff);
+    int t = std::min(throttle + (throttle >> 5), 127);
+    if (t < 4) t = 0;
+    // which side of the car is heard: 30 inside; outside 44 beside the car, more behind it (mono samples: the exhaust), less in
+    // front (stereo samples)
+    int side = 0x1e;
+    if (!p.interior && dist2 != 0)
+    {
+        const int along = int(p.listenerBehind * float(dist) * 65536.f) / std::max(1, dist);   // / the distance
+        side = std::min(std::max((along >> (along < 0 ? 11 : 10)) + 0x2c, 0), 127);
+    }
+    for (int j = 0; j < 16; ++j)
+    {
+        const std::vector<uint8_t>& tb = m_n4Table[j >> 3];
+        const int i = j & 7, id = int8_t(tb[0x20 + size_t(i)]);
+        if (id < 0) continue;
+        uint32_t volAt, bendAt;
+        std::memcpy(&volAt, &tb[0x128 + 4 * size_t(i)], 4); std::memcpy(&bendAt, &tb[0x148 + 4 * size_t(i)], 4);
+        const int curve = int8_t(tb[0x128 + 4 * size_t(i) + volAt + size_t(index)]);
+        const int pitch = tb[0x148 + 4 * size_t(i) + bendAt + size_t(index)];
+        int v = curve * master >> 7;
+        v = m_n4Gain[j >= 8 ? t : 127 - t] * v >> 7;
+        if (v == 0)
+        {   // the voice stops
+            if (m_n4On[j]) { m_n4On[j] = false; m_n4Run[j] = 0; }
+            continue;
+        }
+        if (p.interior) v = v * 5 >> 2;
+        v = std::min(v, 127);
+        v = m_n4Gain[id >= 0x40 ? (127 - side) >> 1 : side] * v >> 7;
+        m_n4Bend[j] = pitch;
+        if (!m_n4On[j])
+        {   // starts silent, the next ticks bring it up
+            m_n4On[j] = true; m_n4Vol[j] = 0; m_n4Out[j] = 0;
+            if (++m_n4RunCounter <= 0) m_n4RunCounter = 1;
+            m_n4Run[j] = m_n4RunCounter;
+            continue;
+        }
+        if (m_n4Vol[j] > v) m_n4Vol[j] = std::max(m_n4Vol[j] - 2, v);
+        else if (m_n4Vol[j] < v) m_n4Vol[j] = std::min(m_n4Vol[j] + 2, v);
+        m_n4Out[j] = m_n4Vol[j];
+    }
+}
+
 bool SoundEngine::loadSiren(const std::string& bankPath)
 {
     std::ifstream f(bankPath, std::ios::binary);
@@ -99,6 +223,7 @@ void SoundEngine::set(const SoundParams& p, float dt)
         if (pedal >= m_smoothPedal) m_smoothPedal += (pedal - m_smoothPedal) / 2;
         else m_smoothPedal += (pedal - m_smoothPedal) / 8;
         const int t = std::min(m_smoothPedal, 255) >> 1;
+        if (m_n4Bank) tickNfs4(p, bend, t);
         const uint8_t* fade = physics::originalData().engineFade;
         const int v = std::min(std::max((bend + 0x28) * 127 >> 7, 0), 127);   // louder with the rpm (x the distance attenuation: 127 for the own car)
         const int on = fade[t] * v >> 7, off = fade[128 - t] * v >> 7;
@@ -235,7 +360,7 @@ void SoundEngine::render(float* out, int frames)
             hit = m_impactEnv * (0.7f * std::sin(6.2831853f * m_impactPhase) + 0.5f * noise());
             m_impactEnv *= 0.99955f;
         }
-        if (!m_voices.empty()) eng = 0.f;
+        if (!m_voices.empty() || m_n4Bank) eng = 0.f;
         if (m_sfx) squeal = 0.f;
         float s = (eng + wind + squeal + hit) * master;
         out[2 * i] = s;
@@ -273,6 +398,38 @@ void SoundEngine::render(float* out, int frames)
             }
         }
     }
+    if (m_n4Bank)
+        for (int j = 0; j < 16; ++j)
+        {   // the NFS4 engine slots: a sample of careng.bnk each, looped, stereo samples as they are
+            Nfs4Voice& nv = m_n4Voice[j];
+            const int run = m_n4Run[j].load(), sample = m_n4Sample[j].load();
+            if (run != nv.run) { nv.run = run; nv.pos = 0.0; }
+            if (run == 0 || sample < 0 || size_t(sample) >= m_n4Bank->sounds.size() || m_n4Bank->sounds[size_t(sample)].zones.empty()) continue;
+            const SoundZone& z = m_n4Bank->sounds[size_t(sample)].zones[0];
+            const int cents = z.baseCents + (m_n4Bend[j].load() - 64) * z.bendRangeCents / 64;
+            const double step = std::exp2(double(cents) / 1200.0) * double(z.rate) / double(kRate);
+            const float gain = float(m_n4Out[j].load()) / 127.f * float(z.volume) / 127.f * master * 0.5f;
+            const int frames0 = int(z.pcm.size()) / z.channels;
+            const int loopEnd = z.loopEnd >= 0 ? std::min(z.loopEnd, frames0 - 1) : frames0 - 1;
+            for (int i = 0; i < frames; ++i)
+            {
+                if (nv.pos > double(loopEnd))
+                {
+                    if (z.loopStart < 0) break;
+                    nv.pos -= double(loopEnd + 1 - z.loopStart);
+                }
+                const int k = int(nv.pos);
+                const float f = float(nv.pos - k);
+                const int k1 = k + 1 > loopEnd ? (z.loopStart >= 0 ? z.loopStart : k) : k + 1;
+                for (int c = 0; c < 2; ++c)
+                {
+                    const int ch = z.channels == 2 ? c : 0;
+                    const float x0 = z.pcm[size_t(k * z.channels + ch)], x1 = z.pcm[size_t(k1 * z.channels + ch)];
+                    out[2 * i + c] += (x0 + (x1 - x0) * f) * (1.f / 32768.f) * gain;
+                }
+                nv.pos += step;
+            }
+        }
     if (m_sfx)
         for (int a = 0; a < 2; ++a)
         {   // the tyre voices: one zone of a gen.bnk sound, pitch bent like the engine, looped

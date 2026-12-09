@@ -31,6 +31,14 @@ struct SoundParams {
     float sirenDist2 = -1.f;
     float sirenPan = 0.f;
     int sirenBend = 64;
+    /* NFS4 engine tables : the idle rpm (perf+0x174), an in-car view (1 or 2), the listener's distance in
+       metres and where it is (the cosine to the car's rear: 1 straight behind, -1 in front), the car's own level (table, 70
+       for most cars) */
+    float idleRpm = 900.f;
+    bool interior = false;
+    float listenerDist = 0.f;
+    float listenerBehind = 0.f;
+    int carLevel = 70;
 };
 
 class SoundEngine {
@@ -40,6 +48,9 @@ public:
     void set(const SoundParams& p, float dt = 1.f / 60.f);   // call every frame
     /* the engine samples of a car folder (gamedata/carmodel/<name>): false = no bank, the synthesiser plays */
     bool loadCar(const std::string& carDir);
+    /* NFS4: the engine of a car folder (DATA/CARS/<NAME>/CAR.VIV: careng.bnk with the tables careng.ctb, off the throttle, and
+       careng.ltb, on it); false = not there */
+    bool loadNfs4Car(const std::string& carDir);
     /* NFS4: the siren bank (DATA/AUDIO/SFX/SIREN.BNK; samples 0 wail and 1 yelp) */
     bool loadSiren(const std::string& bankPath);
     void setMuted(bool m) { m_muted = m; }
@@ -66,6 +77,19 @@ private:
     double m_dumpClock = 0.0;
     struct Voice { const SoundZone* zone = nullptr; double pos = 0.0; int layer = 0; };
     std::vector<Voice> m_voices;
+    // the NFS4 engine (mixer): 16 slots, 0..7 of careng.ctb and 8..15 of careng.ltb, each a sample with a volume and a
+    // pitch bend curve over the rpm index 0..511
+    std::shared_ptr<SoundBank> m_n4Bank;
+    std::vector<uint8_t> m_n4Table[2];
+    uint8_t m_n4Gain[128] = {};          // the volume curve of the fades
+    int m_n4Vol[16] = {};                // main thread: the slot's volume now (steps of 2 per tick)
+    bool m_n4On[16] = {};
+    std::atomic<int> m_n4Run[16] = {}, m_n4Out[16] = {}, m_n4Bend[16] = {};   // run: 0 = silent, a new number = starts again
+    std::atomic<int> m_n4Sample[16] = {};
+    struct Nfs4Voice { int run = 0; double pos = 0.0; };
+    Nfs4Voice m_n4Voice[16];
+    int m_n4RunCounter = 0;
+    void tickNfs4(const SoundParams& p, int bend, int throttle);
     // the tyres (channels 8 and 10): a sample of gen.bnk per axle, pitch bend and volume per tick
     std::shared_ptr<SoundBank> m_sfx;
     std::atomic<int> m_tyreSample[2] = {-1, -1}, m_tyreBend[2] = {64, 64}, m_tyreVol[2] = {0, 0};
