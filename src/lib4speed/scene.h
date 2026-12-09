@@ -129,6 +129,8 @@ struct Scene {
 void setCarTextureScale(int factor);
 
 /* adds an NFS III car (gamedata/carmodel/<name>, car.viv is unpacked into <game>/../exports/cars/<name>) at `position`, facing `forward` with `up` as its roof direction */
+/* NFS II SE cars (addNfs3Car with <nfs2se game>/GAMEDATA/CARMODEL/PC/<NAME>) take carp.txt from this NFS4 car (DATA/CARS/<NAME>) */
+void setNfs2CarDonor(const std::string& nfs4CarDirectory);
 bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float position[3], const float forward[3], const float up[3], std::string& error);
 
 /* loads gamedata/tracks/trkNNN (NFS III). Returns false and fills `error` on failure. */

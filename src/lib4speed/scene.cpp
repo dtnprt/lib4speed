@@ -2,6 +2,7 @@
 
 #include <NFS3/NFS3Loader.h>
 #include <NFS4/PC/NFS4Loader.h>
+#include <NFS2/GEO/GeoFile.h>
 #include <NFS3/FRD/FrdFile.h>
 #include <Shared/FSH/FshArchive.h>
 
@@ -704,7 +705,165 @@ std::vector<uint8_t> resampleLanczos(const std::vector<uint8_t>& src, uint32_t w
 
 } // namespace
 
+std::string g_nfs2CarDonor;
+void setNfs2CarDonor(const std::string& nfs4CarDirectory) { g_nfs2CarDonor = nfs4CarDirectory; }
 void setCarTextureScale(int factor) { g_carTextureScale = factor < 1 ? 1 : (factor > 8 ? 8 : factor); }
+
+
+namespace {
+/* the bytes of `name` (case ignored) inside a BIGF archive, empty if missing */
+std::vector<uint8_t> bigfEntryNoCase(const std::filesystem::path& archive, const std::string& name)
+{
+    std::ifstream in(archive, std::ios::binary);
+    const std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto be32 = [&](size_t o) { return uint32_t(b[o]) << 24 | uint32_t(b[o + 1]) << 16 | uint32_t(b[o + 2]) << 8 | b[o + 3]; };
+    if (b.size() < 16 || std::string(b.begin(), b.begin() + 4) != "BIGF") return {};
+    const auto lowerCase = [](std::string n) { for (char& c : n) c = char(std::tolower((unsigned char)c)); return n; };
+    const std::string want = lowerCase(name);
+    size_t p = 16;
+    for (uint32_t i = 0, n = be32(8); i < n && p + 9 <= b.size(); ++i)
+    {
+        const uint32_t off = be32(p), size = be32(p + 4);
+        p += 8;
+        std::string entry;
+        while (p < b.size() && b[p]) entry += char(b[p++]);
+        ++p;
+        if (lowerCase(entry) == want && size_t(off) + size <= b.size()) return std::vector<uint8_t>(b.begin() + off, b.begin() + off + size);
+    }
+    return {};
+}
+
+/* NFS II SE car: the model <name>.geo in GAMEDATA/SIM/CARDATA/CARDATA.VIV (the format of the NFS II .geo files), its textures in
+   GAMEDATA/CARMODEL/PC/<name>.QFS; every quad of the model shows one whole texture (named by 4 characters). The textures are packed
+   into one atlas of `size` x `size` texels (rows bottom first, like the car TGAs) so the car draws like the other cars. */
+LibOpenNFS::Car loadNfs2Car(const std::filesystem::path& game, const std::string& name, const std::filesystem::path& out, uint32_t size, uint32_t& tw, uint32_t& th, std::vector<uint8_t>& tex)
+{
+    namespace fs = std::filesystem;
+    using Geo = LibOpenNFS::NFS2::GeoFile<LibOpenNFS::NFS2::PC>;
+    const std::vector<uint8_t> geoBytes = bigfEntryNoCase(game / "GAMEDATA" / "SIM" / "CARDATA" / "CARDATA.VIV", name + ".geo");
+    if (geoBytes.empty()) throw std::runtime_error("no " + name + ".geo in CARDATA.VIV");
+    fs::create_directories(out);
+    const fs::path geoPath = out / (name + ".geo");
+    {
+        std::ofstream o(geoPath, std::ios::binary);
+        o.write(reinterpret_cast<const char*>(geoBytes.data()), std::streamsize(geoBytes.size()));
+    }
+    Geo geo;
+    if (!Geo::Load(geoPath.string(), geo)) throw std::runtime_error("cannot read " + geoPath.string());
+    LibOpenNFS::Shared::FshArchive fsh;
+    const fs::path qfs = game / "GAMEDATA" / "CARMODEL" / "PC" / (name + ".QFS");
+    if (!fsh.Load(qfs.string())) throw std::runtime_error("cannot read " + qfs.string());
+    const auto lowerCase = [](std::string n) { for (char& c : n) c = char(std::tolower((unsigned char)c)); return n; };
+    std::map<std::string, const LibOpenNFS::Shared::FshTexture*> byName;
+    for (const auto& t : fsh.Textures()) byName[lowerCase(t.Name())] = &t;
+    // the textures the high detail parts use, packed on shelves (tallest first) with a 2 texel border of repeated edge texels
+    const bool debug = getenv("L4S_DEBUG_CAR") != nullptr;
+    std::set<std::string> used;
+    for (const auto& block : geo.blocks)
+        for (const auto& poly : block.polygons) used.insert(lowerCase(std::string(poly.texName, poly.texName + 4)));
+    std::vector<const LibOpenNFS::Shared::FshTexture*> order;
+    for (const auto& n : used)
+        if (byName.count(n)) order.push_back(byName[n]);
+        else if (debug) fprintf(stderr, "nfs2 car: texture '%s' missing\n", n.c_str());
+    std::sort(order.begin(), order.end(), [](auto* a, auto* b) { return a->Height() > b->Height(); });
+    tw = th = size;
+    tex.assign(size_t(size) * size * 4, 255);
+    std::map<std::string, std::array<float, 4>> rect;   // u0 v0 u1 v1: v0 = the image's top row
+    const uint32_t border = 2;
+    uint32_t x = 0, y = 0, shelf = 0;
+    for (const auto* t : order)
+    {
+        const uint32_t w = t->Width(), h = t->Height();
+        if (x + w + 2 * border > size) { x = 0; y += shelf; shelf = 0; }
+        if (y + h + 2 * border > size || w + 2 * border > size) throw std::runtime_error("nfs2 car textures do not fit into the atlas");
+        const std::vector<uint8_t> rgba = t->ToRGBA();
+        for (uint32_t ty = 0; ty < h + 2 * border; ++ty)
+            for (uint32_t tx = 0; tx < w + 2 * border; ++tx)
+            {
+                const uint32_t sx = uint32_t(std::clamp(int(tx) - int(border), 0, int(w) - 1)), sy = uint32_t(std::clamp(int(ty) - int(border), 0, int(h) - 1));
+                const uint32_t ay = size - 1 - (y + ty);   // atlas rows bottom first: the image's top row goes highest
+                uint8_t* d = &tex[(size_t(ay) * size + x + tx) * 4];
+                std::copy_n(&rgba[(size_t(sy) * w + sx) * 4], 4, d);
+                // the paint: the palette's pure greens (the game puts the chosen colour there) become the shader's painted grey (alpha 117)
+                if (d[3] == 0) {}   // palette index 255 (alpha 0): transparent (the corners of the rims)
+                else if (d[0] == 0 && d[2] == 0 && d[1] > 0) { d[0] = d[2] = d[1]; d[3] = 117; }
+                else d[3] = 255;
+            }
+        rect[lowerCase(t->Name())] = {float(x + border) / float(size), 1.f - float(y + border) / float(size), float(x + border + w) / float(size), 1.f - float(y + border + h) / float(size)};
+        x += w + 2 * border;
+        shelf = std::max(shelf, h + 2 * border);
+    }
+    LibOpenNFS::Car::MetaData meta;
+    const float unit = getenv("L4S_NFS2_CAR_UNIT") ? float(atof(getenv("L4S_NFS2_CAR_UNIT"))) : 1.f / 256.f * 1.2f;   // model units to the loader's scale (the viewer divides by 1.2)
+    std::set<uint32_t> flagsSeen;
+    // polygon flags (texMapType): 0x1 triangle (4th vertex repeated), 0x2 quad, 0x4 the mirrored right hand copy (reversed winding),
+    // 0x8 0x10 0x40 0x80 the texture's placement. The blocks are the parts (PART_NAMES); a wheel is two blocks ("... Wheel": the rim,
+    // "... Wheel Part": the tyre) whose vertices lie away from the block position: merged into one part centred on its vertices
+    // the NFS II model's origin is on the ground (the tyres touch y = 0); the NFS III/4 cars' origin is about 0.65 m above it
+    const float groundBelowOrigin = getenv("L4S_NFS2_CAR_LIFT") ? float(atof(getenv("L4S_NFS2_CAR_LIFT"))) : 0.65f;
+    const auto blockVertex = [&](const auto& block, const auto& v) {
+        return glm::vec3(-(float(v.x) + float(block.header.position.x) / 256.f), float(v.y) + float(block.header.position.y) / 256.f, float(v.z) + float(block.header.position.z) / 256.f) * unit
+               - glm::vec3(0.f, groundBelowOrigin * 1.2f, 0.f);
+    };   // x negated like the NFS III/4 loaders (+x = the car's left)
+    for (size_t b = 0; b < geo.blocks.size(); ++b)
+    {
+        const auto& block0 = geo.blocks[b];
+        if (block0.vertices.empty() || block0.polygons.empty()) continue;
+        const std::string partName(LibOpenNFS::NFS2::PC::PART_NAMES[block0.partIdx]);
+        const bool wheel = partName.size() > 6 && partName.compare(partName.size() - 6, 6, " Wheel") == 0;
+        if (partName.find("Wheel Part") != std::string::npos && block0.partIdx >= 12 && block0.partIdx <= 19) continue;   // merged into its wheel
+        std::vector<size_t> parts{b};
+        if (wheel && b + 1 < geo.blocks.size()) parts.push_back(b + 1);
+        glm::vec3 lo(1e9f), hi(-1e9f);
+        for (size_t pb : parts)
+            for (const auto& v : geo.blocks[pb].vertices) { const glm::vec3 q = blockVertex(geo.blocks[pb], v); lo = glm::min(lo, q); hi = glm::max(hi, q); }
+        const glm::vec3 centre = wheel ? (lo + hi) * 0.5f : blockVertex(block0, glm::i16vec3(0));
+        std::vector<glm::vec3> verts;
+        std::vector<glm::vec2> uvs;
+        std::vector<glm::vec3> norms;
+        std::vector<uint32_t> indices, texIds;
+        for (size_t pb : parts)
+        {
+        const auto& block = geo.blocks[pb];
+        const uint32_t base = uint32_t(verts.size());
+        for (const auto& v : block.vertices) verts.push_back(blockVertex(block, v) - centre);
+        for (const auto& poly : block.polygons)
+        {
+            flagsSeen.insert(poly.texMapType);
+            const auto it = rect.find(lowerCase(std::string(poly.texName, poly.texName + 4)));
+            const std::array<float, 4> r = it != rect.end() ? it->second : std::array<float, 4>{0, 0, 0, 0};
+            // corners of the texture for the quad's vertices 0..3 (rotation and mirror by the flags: found by looking)
+            glm::vec2 c[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+            const uint32_t f = poly.texMapType;
+            if (f & 0x10) for (auto& q : c) q.x = 1.f - q.x;
+            if (f & 0x20) for (auto& q : c) q.y = 1.f - q.y;
+            if (f & 0x8) for (auto& q : c) q = glm::vec2(q.y, q.x);
+            const auto uvOf = [&](int k) { return glm::vec2(r[0] + (r[2] - r[0]) * c[k].x, r[1] + (r[3] - r[1]) * c[k].y); };
+            const uint32_t vi[4] = {base + poly.vertex[0], base + poly.vertex[1], base + poly.vertex[2], base + poly.vertex[3]};
+            const bool mirrored = (f & 0x4) != 0;
+            glm::vec3 n = LibOpenNFS::Utils::CalculateQuadNormal(verts[vi[0]], verts[vi[1]], verts[vi[2]], verts[vi[3]]);
+            if (!mirrored) n = -n;   // with x negated the plain polygons turn clockwise seen from outside, the mirrored ones the other way
+            static const int kOrder[2][6] = {{0, 2, 1, 0, 3, 2}, {0, 1, 2, 0, 2, 3}};
+            for (int k : kOrder[mirrored ? 1 : 0])
+            {
+                indices.push_back(vi[k]);
+                uvs.push_back(uvOf(k));
+                norms.push_back(n);
+                texIds.push_back(0);
+            }
+        }
+        }
+        meta.meshes.emplace_back(partName, verts, uvs, texIds, norms, indices, centre);
+    }
+    // colours to choose from (L4S_CAR_COLOUR); the game's colour table is not read yet. The viewer doubles them (FCE brightness)
+    for (const auto& [colourName, rgb] : std::vector<std::pair<std::string, glm::vec3>>{{"red", {0.42f, 0.03f, 0.03f}}, {"yellow", {0.45f, 0.38f, 0.04f}}, {"black", {0.05f, 0.05f, 0.05f}},
+                                                                                  {"silver", {0.36f, 0.36f, 0.38f}}, {"blue", {0.04f, 0.10f, 0.35f}}, {"green", {0.04f, 0.25f, 0.06f}}})
+        meta.colours.emplace_back(colourName, glm::vec4(rgb, 1.f));
+    if (debug)
+        for (uint32_t f : flagsSeen) fprintf(stderr, "nfs2 car: polygon flags 0x%x\n", f);
+    return LibOpenNFS::Car(meta, NFSVersion::NFS_2_SE, name);
+}
+} // namespace
 
 bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float position[3], const float forward[3], const float up[3], std::string& error)
 {
@@ -715,7 +874,32 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
         const std::string name = carDir.filename().string() == "car" ? carDir.parent_path().filename().string() : carDir.filename().string();
         fs::path out;
         const bool nfs4Model = fs::exists(carDir / "CAR.VIV");
+        // NFS II SE: <game>/GAMEDATA/CARMODEL/PC/<NAME> (no such folder: the model is <NAME>.QFS plus CARDATA.VIV); physics and sound from
+        // an NFS4 car (setNfs2CarDonor)
+        const bool nfs2Model = !nfs4Model && !fs::exists(carDir) && fs::exists(carDir.parent_path() / (name + ".QFS"));
+        uint32_t tw = 0, th = 0;
+        std::vector<uint8_t> tex;
         LibOpenNFS::Car car = [&] {
+            if (nfs2Model)
+            {
+                const fs::path game = carDir.parent_path().parent_path().parent_path().parent_path();
+                out = game.parent_path() / "exports" / "cars" / name;
+                const int factor = getenv("L4S_CAR_TEX_SCALE") ? atoi(getenv("L4S_CAR_TEX_SCALE")) : g_carTextureScale;
+                LibOpenNFS::Car c = loadNfs2Car(game, name, out, 256u * uint32_t(std::max(factor, 1)), tw, th, tex);
+                if (!g_nfs2CarDonor.empty())   // the donor's carp.txt (unpacked by loading it) next to the model
+                {
+                    const fs::path donor(g_nfs2CarDonor);
+                    const fs::path links = fs::temp_directory_path() / "lib4speed-nfs4-cars" / donor.filename();
+                    fs::create_directories(links);
+                    std::error_code ec;
+                    if (!fs::exists(fs::symlink_status(links / "car.viv", ec))) fs::create_symlink(donor / "CAR.VIV", links / "car.viv", ec);
+                    const fs::path donorOut = donor.parent_path().parent_path().parent_path().parent_path() / "exports" / "cars" / donor.filename();
+                    fs::create_directories(donorOut);
+                    if (!fs::exists(donorOut / "carp.txt")) LibOpenNFS::NFS4::Loader::LoadCar(links.string(), donorOut.string(), NFSVersion::NFS_4);
+                    fs::copy_file(donorOut / "carp.txt", out / "carp.txt", fs::copy_options::overwrite_existing, ec);
+                }
+                return c;
+            }
             if (nfs4Model)
             {   /* NFS4: <game>/DATA/CARS/<NAME>/CAR.VIV; LibOpenNFS asks for car.viv: a lower case link folder; unpacked to <game>/../exports/cars/<NAME> */
                 const fs::path links = fs::temp_directory_path() / "lib4speed-nfs4-cars" / name;
@@ -734,9 +918,7 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
             return LibOpenNFS::NFS3::Loader::LoadCar(carDir.string(), out.string());
         }();
 
-        uint32_t tw = 0, th = 0;
-        std::vector<uint8_t> tex;
-        if (!loadTga((out / "car00.tga").string(), tw, th, tex))
+        if (!nfs2Model && !loadTga((out / "car00.tga").string(), tw, th, tex))
         {
             error = "cannot read " + (out / "car00.tga").string();
             return false;
@@ -749,7 +931,7 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
             }
         {
             const int factor = getenv("L4S_CAR_TEX_SCALE") ? atoi(getenv("L4S_CAR_TEX_SCALE")) : g_carTextureScale;
-            if (factor > 1)
+            if (factor > 1 && !nfs2Model)   // the NFS II SE atlas is built at the final size
             {
                 tex = resampleLanczos(tex, tw, th, uint32_t(factor));
                 tw *= uint32_t(factor); th *= uint32_t(factor);
@@ -817,7 +999,12 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
         const auto isNfs4Wheel = [](const std::string& n) { return n == ":HLFW" || n == ":HRFW" || n == ":HLRW" || n == ":HRRW"; };
         bool fce4 = false;
         for (const auto& mesh : meshes) if (mesh.name == ":HB") fce4 = true;
-        if (fce4)
+        if (nfs2Model)   // NFS II SE: the high detail parts ("High ...")
+        {
+            for (size_t m = 0; m < meshes.size(); ++m)
+                if (meshes[m].name.rfind("High", 0) == 0) drawn.insert(m);
+        }
+        else if (fce4)
         {
             const std::string skip = getenv("L4S_NFS4_SKIP") ? std::string(",") + getenv("L4S_NFS4_SKIP") + "," : std::string();
             for (size_t m = 0; m < meshes.size(); ++m)

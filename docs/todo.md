@@ -69,3 +69,10 @@ Legend: [ ] open, [x] done, [?] unclear, needs a check against the original.
   chassis, driver) and the reflection map from the track's sky.qfs (CHRD). TODO: which ":O*" parts the original shows when
   (":OL" pop-up lights, ":OT" top of convertibles, ":OD"/":OH" driver); NFS4 sky / clouds (sky.qfs CLDD etc., the NFS III code
   reads .hrz files); the green racing line overlay is on by default.
+- NFS II SE cars on the NFS4 engine (2026-12-09, test): `--car F355` on an NFS4 track loads <name>.geo from the SE's
+  GAMEDATA/SIM/CARDATA/CARDATA.VIV (the SE has no loose .geo files) and the textures of CARMODEL/PC/<name>.QFS packed into one
+  atlas; physics and sound from the NFS4 car of the same name, else FF50 (L4S_NFS2_DONOR). Found: polygon flag 0x4 = mirrored
+  right hand copy (reversed winding), 0x1 triangle / 0x2 quad; palette 0000 pure greens = paint (game recolours them), index
+  255 transparent; model origin on the ground; wheels = rim block + tyre block, vertices away from the block position.
+  TODO: the texture placement bits 0x8 0x10 0x40 0x80 (not checked: the tyre treads look wrong), the SE's own colour table,
+  NFS II physics from the car's .DAT/.DES instead of a donor, the lower detail parts.

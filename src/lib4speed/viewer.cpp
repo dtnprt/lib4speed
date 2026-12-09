@@ -390,8 +390,25 @@ int main(int argc, char* argv[])
         }
         auto upper = [](std::string n) { for (char& c : n) c = char(std::toupper(static_cast<unsigned char>(c))); return n; };
         const bool nfs4Car = !nfs4Cars.empty() && std::filesystem::exists(nfs4Cars / upper(carName) / "CAR.VIV");
-        const std::string carDir = nfs4Car ? (nfs4Cars / upper(carName)).string() : trackDir + "/../../carmodel/" + carName;
+        std::string carDir = nfs4Car ? (nfs4Cars / upper(carName)).string() : trackDir + "/../../carmodel/" + carName;
         carDirForSound = carDir;
+        if (!nfs4Car && !nfs4Cars.empty())
+        {
+            // an NFS II SE car on an NFS4 track (a test of the engine): L4S_NFS2SE_DIR = the NFS II SE game folder (default: nfs2se/game next to
+            // nfs4/); physics and sound come from the NFS4 car of the same name, else from L4S_NFS2_DONOR (default FF50)
+            const std::filesystem::path nfs2se = std::getenv("L4S_NFS2SE_DIR") ? std::filesystem::path(std::getenv("L4S_NFS2SE_DIR"))
+                                                                               : nfs4Cars.parent_path().parent_path().parent_path().parent_path() / "nfs2se" / "game";
+            const std::filesystem::path model = nfs2se / "GAMEDATA" / "CARMODEL" / "PC" / upper(carName);
+            if (std::filesystem::exists(model.string() + ".QFS"))
+            {
+                const std::string donorName = std::getenv("L4S_NFS2_DONOR") ? upper(std::getenv("L4S_NFS2_DONOR")) : "FF50";
+                const std::filesystem::path donor = nfs4Cars / (std::filesystem::exists(nfs4Cars / upper(carName) / "CAR.VIV") ? upper(carName) : donorName);
+                setNfs2CarDonor(donor.string());
+                carDir = model.string();
+                carDirForSound = donor.string();
+                std::fprintf(stderr, "NFS II SE car %s, physics and sound of %s\n", upper(carName).c_str(), donor.filename().string().c_str());
+            }
+        }
         float carPos[3];   // the camera start is 3 units above the road: put the car on the road (its origin is about 0.65 above the ground)
         for (int i = 0; i < 3; ++i)
             carPos[i] = scene.startPosition[i] + scene.startUp[i] * (-3.f + 0.65f);
@@ -894,9 +911,12 @@ int main(int argc, char* argv[])
                     if (cv.chase)   // follows the heading with some lag
                     {
                         camDir = glm::normalize(glm::mix(camDir, vehicle.forward(), 1.f - std::exp(-7.5f * dt)));
-                        const glm::vec3 desired = vehicle.position() + glm::vec3(camDir.x, 0, camDir.z) * cv.fwd + glm::vec3(0, cv.up, 0);
-                        pos = glm::mix(pos, desired, 1.f - std::exp(-14.f * dt));
-                        yaw = std::atan2(camDir.x, camDir.z);
+                        // L4S_CAM_ORBIT=<degrees>: the chase camera turned about the car (tests: side and front views of the car models)
+                        static const float orbit = std::getenv("L4S_CAM_ORBIT") ? float(std::atof(std::getenv("L4S_CAM_ORBIT"))) * 0.0174533f : 0.f;
+                        const glm::vec3 viewDir = glm::vec3(glm::rotate(glm::mat4(1.f), orbit, glm::vec3(0, 1, 0)) * glm::vec4(camDir.x, 0, camDir.z, 0));
+                        const glm::vec3 desired = vehicle.position() + viewDir * cv.fwd + glm::vec3(0, cv.up, 0);
+                        pos = orbit != 0.f ? desired : glm::mix(pos, desired, 1.f - std::exp(-14.f * dt));
+                        yaw = std::atan2(viewDir.x, viewDir.z);
                         pitch = cv.pitch * 0.0174533f;
                     }
                     else   // fixed to the body (the car frame: +x is the car's left, so right = -x)
