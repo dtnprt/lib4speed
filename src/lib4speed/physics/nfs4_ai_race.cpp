@@ -561,6 +561,15 @@ void Nfs4AiRace::tick()
             m_w.resetAhead = 0;
             if (m_started) nfs4AiHumanTask(m_w, rec(c.rec));
             if (m_w.resetAhead > 0) resetCar(c, m_w.resetAhead);
+            // car+0x1f8 bit 1: the car follows the AI motion while the police pull it over
+            const bool aiDriven = (rec(c.rec).b(0x1f8) & 2) != 0 && !std::getenv("L4S_PULLOVER_BRAKE");
+            if (aiDriven != c.aiDriven)
+            {
+                const size_t slot = size_t(&c - m_cars.data());
+                if (aiDriven) c.vehicle->setForceStep([this, slot] { forceStep(slot); });
+                else c.vehicle->setForceStep(nullptr);
+                c.aiDriven = aiDriven;
+            }
             continue;
         }
         m_w.resetAhead = 0;

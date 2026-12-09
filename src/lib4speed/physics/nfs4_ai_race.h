@@ -50,7 +50,7 @@ public:
     bool tablesFromGame() const { return m_fromGame; }
 
 private:
-    struct Car { Nfs3Vehicle* vehicle; bool computer; uint32_t rec, perf, driver, wait; int slice = -1, lap = 0, grid = 0, finishedAt = 0; bool traffic = false, police = false, placed = false; };
+    struct Car { Nfs3Vehicle* vehicle; bool computer; uint32_t rec, perf, driver, wait; int slice = -1, lap = 0, grid = 0, finishedAt = 0; bool traffic = false, police = false, placed = false, aiDriven = false; };
     static void placeCallback(const Nfs4AiWorld& w, Nfs4Rec car, int slice, const float offset[3], int reversed);
     Car* carOf(Nfs4Rec r);
     uint32_t alloc(uint32_t bytes);

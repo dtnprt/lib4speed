@@ -985,6 +985,25 @@ void nfs4AiMarkHumanNear(const Nfs4AiWorld& w, Nfs4Rec car)
         if (nfs4AiHumanNear(w, car, w.rec(w.humanCars[i]))) { car.b(0x69c) |= 1; break; }
 }
 
+void nfs4AiHumanPullOverSpeed(const Nfs4AiWorld& w, Nfs4Rec car)
+{   // 11 m/s until the car is on an edge lane (or 5a9 bit 0), then 0; the sign by the race direction and car+0x554
+    const int s = car.slice();
+    const int lane = car.i(0x5c4);
+    const bool edge = lane == 6 - lanesLeft(w, s) || lane == lanesRight(w, s) + 7;
+    car.f(0x804) = edge || (car.b(0x5a9) & 1) ? 0.f : 11.f;
+    if (w.reverseRaw != 0) car.b(0x807) ^= 0x80;
+    if (car.i(0x554) != 0) car.b(0x807) ^= 0x80;
+}
+
+void nfs4AiHumanPullOverVotes(const Nfs4AiWorld& w, Nfs4Rec car)
+{   // stay on an edge lane, else towards the nearer side (left below lane 7)
+    const int s = car.slice();
+    const int lane = car.i(0x5c4);
+    if (lane == 6 - lanesLeft(w, s) || lane == lanesRight(w, s) + 7) w.brainI(0x9c) += 150;
+    else if (lane < 7) w.brainI(0x98) += 150;
+    else w.brainI(0xa0) += 150;
+}
+
 bool nfs4AiHumanTask(const Nfs4AiWorld& w, Nfs4Rec car)
 {   // (after; jump table): states 1 racing, 5 pulled over by the police, 6 stopped for the bust
     const uint32_t state = car.u(0x688);
@@ -1004,9 +1023,13 @@ bool nfs4AiHumanTask(const Nfs4AiWorld& w, Nfs4Rec car)
         return true;
     }
     if (state == 5)
-    {   // the AI pulls the car over (not ported, the application brakes); on the ground and slower
+    {   // the AI pulls the car over (speed, lane votes, lane; car+0x1f8 bit 1 = AI motion); on the ground and slower
         // than 3 m/s or after the time at rec+0x34: stopped
         nfs4AiLaneSpan(w, car);
+        nfs4AiHumanPullOverSpeed(w, car);
+        nfs4AiHumanPullOverVotes(w, car);
+        nfs4AiPickLane(w, car);
+        nfs4AiLaneTarget(w, car);
         if ((car.u(0x1a4) & 0xffff) != 0 || !(double(car.f(0x80)) > 0.9)) return true;
         if (double(car.f(0x824)) < 3.0 || w.tick > rec.i(0x34)) car.u(0x688) = 6;
         return true;
