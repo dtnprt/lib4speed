@@ -159,6 +159,7 @@ struct Nfs4AiWorld
     const uint32_t* policeCars = nullptr;  // the police cars, count policeCount
     const uint32_t* helis = nullptr;       // the helicopter objects, count heliCount
     const uint32_t* humanSlotCars = nullptr;   // the list counted by humanSlots
+    int32_t policeModel16 = -1;            // the model id of the game's car 0x16 ((0x16)): police of it get no car+0x6c5 bit 1
     uint32_t roadblocks = 0;               // 4 roadblock records of 0x210 : +0 state, +4 slice, +8 cars, +0xc car list, +0x200 objects
     int32_t* policeScratch = nullptr;      // 5 dwords: target moving, target same way, slice distance, lane side, ahead xor way
     const uint32_t* radioEventBits = nullptr;   // per radio event the bit it keeps in a car's car+0x5ac
@@ -361,6 +362,20 @@ void nfs4AiHeliKeepOn(const Nfs4AiWorld& w, Nfs4Rec racer);                 // h
 void nfs4AiHeliChase(const Nfs4AiWorld& w, Nfs4Rec pursuit);               // the heli onto this pursuit unless it chases one
 void nfs4AiPursuitEnded(const Nfs4AiWorld& w, Nfs4Rec racer);               // its police home, escorts restart, roadblocks reset, helis retarget
 void nfs4AiPoliceHomeIfKind3(const Nfs4AiWorld& w, Nfs4Rec police);
+/* the race start of the police (the game's race set-up calls them in this order): clears the police data (scratch 0x14,
+   spawn points, home points, radioed bits, pursuits; layout from policeData: +0 points, +0xa0 homes, +0x140 radioed, +0x160 16
+   pursuits of 0x68, +0x7e0 the 25 mph speed), gives every racer its pursuit and every police car its point; links the
+   32 car event nodes into the free list; the radio event bits, clears the roadblocks, places the police (home)
+   and sends the helis to slice 50 */
+/* the per slice dword (sliceInfo): +0 u16 a section value (the table's +4/+6, +8/+a or +c/+e for odd / even slices
+   by the slice's class), +1 bit 2 a turning place (slice byte +0x50 or +0x51 == 2, runs of 20 slices or more), +2 class (0 in a
+   section, else by the gap's length: 1..5, or 1 / 6..9 when wideClasses), +3 the section (1 based). sections: the track's table
+   of 16 byte entries (s16 start, s16 end, 6 u16 values) from nfs4.exe; wideClasses: (0 for track ids 10..12, 14..16, 18) */
+void nfs4AiBuildSliceInfo(const uint8_t* sections, int sectionCount, bool wideClasses, const uint8_t* slices, int sliceCount, uint32_t* info);
+void nfs4AiPoliceSetUp(const Nfs4AiWorld& w);
+void nfs4AiCarEventInit(const Nfs4AiWorld& w);                               // the car event nodes (second half)
+void nfs4AiDispatchInit(const Nfs4AiWorld& w);
+void nfs4AiPolicePlace(const Nfs4AiWorld& w, Nfs4Rec police);              // the start order spread over the track, kept as home point
 uint32_t nfs4AiRoadblockSlot(const Nfs4AiWorld& w);                        // a free roadblock record of 4 (0x210 each), else a finished one
 uint32_t nfs4AiDispatchPickPolice(const Nfs4AiWorld& w, Nfs4Rec pursuit, uint32_t place);   // the best free police car for a job
 void nfs4AiDispatchIntercept(const Nfs4AiWorld& w, Nfs4Rec police, Nfs4Rec pursuit);       // kind 3 halfway to the target

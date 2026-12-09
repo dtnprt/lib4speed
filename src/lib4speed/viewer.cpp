@@ -304,6 +304,7 @@ int main(int argc, char* argv[])
     int32_t raceSeed = 0;
     int trafficCars = 0;   // scene.cars after the opponents
     std::vector<int> nfs4TrafficIds;   // NFS4: the model ids of the traffic cars (the last trafficCars of scene.cars)
+    int policeCars = 0;    // NFS4: police cars after the traffic (L4S_POLICE=<n>, TRAFFIC/PURSUIT/<model>)
     std::string carDirForSound;
     float soundRedline = 6000.f;
     bool manual = false;
@@ -428,6 +429,17 @@ int main(int argc, char* argv[])
                 std::snprintf(name, sizeof(name), "traffic/%04d", int(list[size_t(picks[size_t(k)])]) - 50);
                 if (addNfs3Car(scene, trackDir + "/../../carmodel/" + name, carPos, scene.startForward, scene.startUp, error)) ++trafficCars;
                 else std::fprintf(stderr, "traffic load failed (%s): %s\n", name, error.c_str());
+            }
+        }
+        if (const char* pol = SDL_getenv("L4S_POLICE"); pol && nfs4 && nfs4Car && !SDL_getenv("L4S_STANDIN"))
+        {   // L4S_POLICE=<n>: n police cars (the pursuit models of the traffic folder), driven by the ported police task
+            static const char* const policeModels[] = {"CAPRICE", "SEDAN", "SUV", "HATCHBK"};
+            const int want = std::max(0, std::min(std::atoi(pol), 8));
+            for (int k = 0; k < want; ++k)
+            {
+                const std::string m = policeModels[k % 4];
+                if (addNfs3Car(scene, (nfs4Cars / "TRAFFIC" / "PURSUIT" / m).string(), carPos, scene.startForward, scene.startUp, error)) ++policeCars;
+                else std::fprintf(stderr, "police load failed (%s): %s\n", m.c_str(), error.c_str());
             }
         }
     }
@@ -589,7 +601,7 @@ int main(int argc, char* argv[])
             trackQuads.setObjects(scene.trackObjects);
             vehicle.setTrackQuads(&trackQuads);
             std::vector<Nfs3Vehicle*> earlier{&vehicle};
-            if ((opponents > 0 || (nfs4 && trafficCars > 0)) && !SDL_getenv("L4S_STANDIN"))
+            if ((opponents > 0 || (nfs4 && trafficCars + policeCars > 0)) && !SDL_getenv("L4S_STANDIN"))
             {
                 std::string aiError;
                 const std::string folder = std::filesystem::path(trackDir).filename().string();
@@ -619,8 +631,10 @@ int main(int argc, char* argv[])
                 earlier.push_back(ov.get());
                 if (useNfs4Ai)
                 {
-                    const int t = int(i) - (int(scene.cars.size()) - trafficCars);   // index among the traffic cars
-                    nfs4Ai.addCar(ov.get(), os, true, int(i), t >= 0 && size_t(t) < nfs4TrafficIds.size() ? nfs4TrafficIds[size_t(t)] : 0);
+                    const int p = int(i) - (int(scene.cars.size()) - policeCars);   // index among the police cars (the last ones)
+                    const int t = int(i) - (int(scene.cars.size()) - policeCars - trafficCars);   // index among the traffic cars
+                    if (p >= 0) nfs4Ai.addCar(ov.get(), os, true, int(i), 500, true);   // model id 500: not measured (the 6c5 bit 1 rule: < 500)
+                    else nfs4Ai.addCar(ov.get(), os, true, int(i), t >= 0 && size_t(t) < nfs4TrafficIds.size() ? nfs4TrafficIds[size_t(t)] : 0);
                 }
                 if (useAi)
                 {

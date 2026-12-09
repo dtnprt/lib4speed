@@ -4203,4 +4203,164 @@ uint32_t nfs4AiPoliceRadio(const Nfs4AiWorld& w, Nfs4Rec car, int event, Nfs4Rec
     return 1;
 }
 
+void nfs4AiPolicePlace(const Nfs4AiWorld& w, Nfs4Rec police)
+{
+    int idx = police.i(0x6c8);
+    Nfs4Rec home{const_cast<uint8_t*>(w.policeData) + 0xa0 + 20 * uint32_t(idx)};
+    const Nfs4Rec point = w.rec(police.u(0x774));
+    const int seg = w.sliceCount / (w.policeCount + 1);
+    const int width = 2 * seg / 3;
+    const uint32_t prod = *w.randomState * *w.randomMultiplier;
+    const uint32_t x = (prod & 0xffff00) >> 8;
+    const uint32_t halfSeg = uint32_t(seg / 2);
+    if (w.bustViewMode == 1)
+    {
+        *w.randomLast = prod;
+        *w.randomState = prod & 0xffff;
+        int slice = idx * seg + int((halfSeg * x) >> 16);
+        int from = w.brainI(0x14c) - width / 2;   // around the start
+        if (from < 0) from = 0;
+        if (nfs4AiSliceBetween(w, slice, from, width))
+            slice = w.policeCount * seg + int((halfSeg * uint32_t(nfs4AiRandomScaled(w, 0x10000))) >> 16);
+        if (idx == 0) nfs4AiPoliceOrder(w, police, 2, 0, 0, 0, slice, seg, 1);
+        else nfs4AiPoliceOrder(w, police, 1, 0, 0, 0, slice, seg, idx & 1);
+    }
+    else
+    {
+        ++idx;
+        const int slice = idx * seg + int((halfSeg * x) >> 16);
+        const uint32_t prod2 = (prod & 0xffff) * *w.randomMultiplier;   // the first draw's state is never stored
+        *w.randomState = prod2 & 0xffff;
+        *w.randomLast = prod2;
+        const uint32_t r5 = (((prod2 & 0xffff00) >> 8) * 5) >> 16;
+        nfs4AiPoliceOrder(w, police, r5 == 0 ? 0 : 1, 0, 0, 0, slice, seg, idx & 1);
+    }
+    home.b(0) = point.b(0);
+    home.w(2) = point.w(2);
+    home.w(4) = point.w(4);
+    home.b(6) = point.b(6);
+}
+
+void nfs4AiPoliceSetUp(const Nfs4AiWorld& w)
+{
+    uint8_t* data = const_cast<uint8_t*>(w.policeData);
+    std::memset(w.policeScratch, 0, 0x14);
+    std::memset(data + 0x160, 0, 0x680);
+    std::memset(data, 0, 0xa0);
+    std::memset(data + 0xa0, 0, 0xa0);
+    std::memset(data + 0x140, 0, 0x20);
+    const int next = w.bustViewMode == 1 ? 0 : w.tick + 0x280;
+    for (int k = 0; k < w.racers; ++k)
+    {
+        Nfs4Rec rec{data + 0x160 + 0x68 * uint32_t(k)};
+        Nfs4Rec racer = w.rec(w.racerCars[k]);
+        racer.u(0x5b4) = w.addr(rec);
+        rec.u(0x10) = w.racerCars[k];
+        rec.i(0x38) = next;
+    }
+    for (int k = 0; k < w.policeCount; ++k)
+    {
+        Nfs4Rec police = w.rec(w.policeCars[k]);
+        police.u(0x774) = w.addr(Nfs4Rec{data + 20 * uint32_t(k)});
+        police.i(0x6c8) = k;
+        const int model = w.rec(police.u(0x218)).i(0x14);
+        if (model < 500 && model != w.policeModel16) police.b(0x6c5) |= 1;
+    }
+    const uint32_t slow = 0x4132cfdf;   // 11.18 m/s (25 mph)
+    std::memcpy(data + 0x7e0, &slow, 4);
+}
+
+void nfs4AiCarEventInit(const Nfs4AiWorld& w)
+{
+    const uint32_t first = w.addr(Nfs4Rec{reinterpret_cast<uint8_t*>(w.carEventFree)}) - 0x180;   // 32 nodes of 12 bytes before the head
+    for (uint32_t k = 0; k < 0x20; ++k)
+    {
+        Nfs4Rec node = w.rec(first + 12 * k);
+        node.u(0) = 0;
+        node.u(4) = 0;
+        node.u(8) = k < 0x1f ? first + 12 * (k + 1) : 0;
+    }
+    *w.carEventFree = first;
+}
+
+void nfs4AiDispatchInit(const Nfs4AiWorld& w)
+{
+    uint32_t* bits = const_cast<uint32_t*>(w.radioEventBits);
+    for (uint32_t i = 0; i < 0x1e; ++i) bits[i] = 1u << i;
+    for (uint32_t i = 0; i < 0xb; ++i) bits[0x1e + i] = 1u << i;
+    for (uint32_t i = 0; i < 0x13; ++i) bits[0x29 + i] = 1u << i;
+    std::memset(w.mem + w.roadblocks, 0, 0x840);
+    for (int k = 0; k < w.policeCount; ++k)
+    {
+        nfs4AiPolicePlace(w, w.rec(w.policeCars[k]));
+        nfs4AiPoliceOrderHome(w, w.rec(w.policeCars[k]));
+    }
+    for (int k = 0; k < w.heliCount; ++k) nfs4AiHeliOrder(w, 0, 1, 0, 0x32, 1, 0);
+}
+
+void nfs4AiBuildSliceInfo(const uint8_t* sections, int sectionCount, bool wideClasses, const uint8_t* slices, int n, uint32_t* info)
+{
+    uint8_t* b = reinterpret_cast<uint8_t*>(info);
+    auto w0 = [&](int s) -> uint16_t& { return *reinterpret_cast<uint16_t*>(b + 4 * s); };
+    auto sw0 = [&](int s) { return int(int16_t(w0(s))); };
+    auto e16 = [&](int i, int off) { uint16_t v; std::memcpy(&v, sections + 16 * i + off, 2); return v; };
+    for (int s = 0; s < n; ++s) { b[4 * s + 3] = 0; b[4 * s + 2] = 1; w0(s) = 0xffff; }
+    if (sectionCount <= 0 || n < int(int16_t(e16(sectionCount - 1, 2)))) return;
+    for (int i = 0; i < sectionCount; ++i)
+        for (int s = int16_t(e16(i, 0)); s < int(int16_t(e16(i, 2))); ++s) { b[4 * s + 3] = uint8_t(i + 1); b[4 * s + 2] = 0; }
+    {   // the gaps between sections: counted from their start, belonging to the section before
+        int count = 1;
+        uint8_t cur = 1;
+        for (int s = 0; s < n; ++s)
+        {
+            if (b[4 * s + 2] != 0) { b[4 * s + 3] = cur; w0(s) = uint16_t(count++); }
+            else { cur = b[4 * s + 3]; count = 1; }
+        }
+    }
+    {   // their second half counted from the end, belonging to the section after
+        int count = 0x400, half = 0;
+        uint8_t cur = uint8_t(sectionCount);
+        for (int s = n - 1; s >= 0; --s)
+        {
+            const int v = sw0(s);
+            if (v <= 0) { count = 1; half = 0; cur = b[4 * s + 3]; continue; }
+            if (half == 0) half = (v + 1) / 2;
+            if (sw0(s) > half) { b[4 * s + 3] = cur; w0(s) = uint16_t(count++); }
+        }
+    }
+    for (int s = 0; s < n - 1; ++s)
+    {   // the class by the distance to the nearest section
+        const int v = sw0(s);
+        if (v <= 0) continue;
+        uint8_t c;
+        if (wideClasses) c = v > 500 ? 9 : v > 375 ? 8 : v > 250 ? 7 : v > 125 ? 6 : 1;
+        else c = v > 402 ? 5 : v > 301 ? 4 : v > 201 ? 3 : v > 100 ? 2 : 1;
+        b[4 * s + 2] = c;
+    }
+    for (int s = 0; s < n; ++s)
+    {
+        const int i = int(b[4 * s + 3]) - 1;
+        const uint8_t c = b[4 * s + 2];
+        const bool odd = (s & 1) != 0;
+        if (c == 0) w0(s) = e16(i, odd ? 4 : 6);
+        else if (c == 1) w0(s) = e16(i, odd ? 8 : 0xa);
+        else if (e16(i, 0xc) != 0xffff) w0(s) = e16(i, odd ? 0xc : 0xe);
+        else { b[4 * s + 2] = 1; w0(s) = e16(i, odd ? 8 : 0xa); }
+        if (slices[0x54 * size_t(s) + 0x50] == 2 || slices[0x54 * size_t(s) + 0x51] == 2) b[4 * s + 1] |= 2;
+    }
+    bool in = false;   // turning places shorter than 20 slices are dropped
+    int start = 0, end = 0;
+    for (int s = 0; s < n; ++s)
+    {
+        const bool turn = (b[4 * s + 1] & 2) != 0;
+        if (in)
+        {
+            if (turn) { ++end; continue; }
+            if (end - start < 20) for (int k = start; k <= end; ++k) b[4 * k + 1] &= 0xfd;
+            in = false;
+        }
+        else if (turn) { in = true; start = end = s; }
+    }
+}
+
 }

@@ -26,12 +26,16 @@ public:
     /* slot 0 is the human player; driver: index into the game's driver table (style, pace) */
     /* trafficModel > 0: a traffic car of that model (50..64, driver record +0x14); it starts parked (car+0x5a8 bit 2) and the
        brain gate brings it onto the road near the racers */
-    void addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, int driver, int trafficModel = 0);
+    /* police: a police car (car flag 0x20, model: driver record +0x14); it starts parked like traffic, the dispatcher
+       gives it a spawn point spread over the track, the police task brings it on the road and chases speeders */
+    void addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, int driver, int trafficModel = 0, bool police = false);
     struct TrafficModel { int id; std::string folder; };   // the folder under DATA/CARS/TRAFFIC
     /* the original's pick : the track's list of nfs4.exe, the least used entries from the shuffle table at
        raceSeed + slot; empty when nfs4.exe is not found */
     static std::vector<TrafficModel> trafficModels(const std::string& trackFolder, int32_t raceSeed, int firstSlot, int count);
     void setConditions(bool night, bool weather);   // before addCar: the parked time of traffic grows
+    void setTicketsToLose(int n) { m_w.ticketsToLose = n; }   // the game's (Hot Pursuit option)
+    bool policeCar(size_t slot) const { return slot < m_cars.size() && m_cars[slot].police; }
     void placeOnGrid();            // the original's grid (measured): a car every 3 slices before the line, alternating sides, the player at the back
     void setRaceStarted(bool started);
     void setLaps(int laps) { m_laps = laps; }
@@ -42,7 +46,7 @@ public:
     bool tablesFromGame() const { return m_fromGame; }
 
 private:
-    struct Car { Nfs3Vehicle* vehicle; bool computer; uint32_t rec, perf, driver, wait; int slice = -1, lap = 0, grid = 0, finishedAt = 0; bool traffic = false, placed = false; };
+    struct Car { Nfs3Vehicle* vehicle; bool computer; uint32_t rec, perf, driver, wait; int slice = -1, lap = 0, grid = 0, finishedAt = 0; bool traffic = false, police = false, placed = false; };
     static void placeCallback(const Nfs4AiWorld& w, Nfs4Rec car, int slice, const float offset[3], int reversed);
     Car* carOf(Nfs4Rec r);
     uint32_t alloc(uint32_t bytes);
@@ -53,6 +57,7 @@ private:
     void forceStep(size_t slot);
     void resetCar(Car& c, int ahead);   // car_user_reset : ahead slices on, on a free lane, standing
     bool loadExeTables(const std::string& exePath);
+    void policeSetUp();            // the race set-up's police part: (car events),
     void initGlobals();            // tuning, lane widths, speed scale, side rule, max planned speed
 
     std::vector<uint8_t> m_mem;    // all records and globals (references are offsets into it; 0 is no record)
@@ -66,10 +71,12 @@ private:
     std::vector<float> m_catchUp;       // rows of 4 per difficulty
     std::vector<float> m_surfaceSpeed;  // [grip index][surface]
     std::vector<float> m_surfaceGrip;
+    std::vector<uint8_t> m_sections;    // the track's section table
+    std::vector<uint32_t> m_sliceInfo;  // per slice
     std::string m_hornPatterns[8];
     bool m_fromGame = false;
     uint32_t m_random = 0x1234, m_randomMul = 0x297d, m_randomLast = 0;
-    std::vector<uint32_t> m_carList, m_humanList, m_racerList, m_aiList, m_trafficList;
+    std::vector<uint32_t> m_carList, m_humanList, m_racerList, m_aiList, m_trafficList, m_policeList;
     int32_t m_parked = 0;
     float m_laneJitter[4] = {-0.6f, -0.2f, 0.3f, 1.2f};
     float m_parkOffset[3] = {0.f, 100.f, 0.f};          // parked 100 m above slice 0
