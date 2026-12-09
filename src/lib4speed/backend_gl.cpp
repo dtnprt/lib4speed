@@ -870,6 +870,7 @@ public:
             case TextPanel::BottomRight: x0 = 1.f - mx - pw; y1 = -1.f + my + ph; break;
             case TextPanel::TopCentre: x0 = -pw * 0.5f; break;
             case TextPanel::BottomCentre: x0 = -pw * 0.5f; y1 = -1.f + my + ph; break;
+            case TextPanel::Centre: x0 = -pw * 0.5f; y1 = ph * 0.5f + 0.35f; break;   // a little above the middle (the car)
             }
             glUniform4f(glGetUniformLocation(m_overlayProgram, "uRect"), x0, y1 - ph, x0 + pw, y1);
             glBindTexture(GL_TEXTURE_2D, g.texture);

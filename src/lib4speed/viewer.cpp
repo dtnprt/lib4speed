@@ -1138,6 +1138,8 @@ int main(int argc, char* argv[])
                 hd.lap = std::min(std::max(1, nfs4Ai.lap(0) + 1), maxLaps);   // the player starts behind the line
                 if (virtualTime < kNfs4Countdown) hd.message = std::to_string(int(std::ceil(kNfs4Countdown - virtualTime)));
                 else if (virtualTime < kNfs4Countdown + 1.f) hd.message = "GO";
+                else if (nfs4Ai.humanState(0) == 5) hd.banner = "PULL OVER";   // state 5: the police pull the player over
+                else if (nfs4Ai.humanState(0) == 6) hd.banner = "BUSTED";      // state 6: stopped, held until the bust is over
             }
             hd.lapTime = raceRunning ? virtualTime - lapStart : 0.f;
             hd.carName = "car";

@@ -24,7 +24,7 @@ struct FrameParams {
 
 /* a block of text drawn over the picture (HUD, debug): anchored to a screen corner or edge, with its own size and colour */
 struct TextPanel {
-    enum Anchor { TopLeft, TopRight, BottomLeft, BottomRight, TopCentre, BottomCentre };
+    enum Anchor { TopLeft, TopRight, BottomLeft, BottomRight, TopCentre, BottomCentre, Centre };
     Anchor anchor = TopLeft;
     int scale = 1;                          // 1 = the 8x8 font, 2 = doubled ... (glyphs are scaled with nearest filtering)
     float colour[3] = {1.f, 1.f, 1.f};

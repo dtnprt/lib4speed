@@ -56,6 +56,13 @@ public:
             std::snprintf(b, sizeof(b), "best %s", fmtTime(d.bestLap).c_str()); p.lines.emplace_back(b);
             out.push_back(p);
         }
+        if (!d.banner.empty())
+        {
+            TextPanel p;
+            p.anchor = TextPanel::Centre; p.scale = big * 3; p.background = 0.4f; p.colour[0] = 1.f; p.colour[1] = 0.3f; p.colour[2] = 0.2f;
+            p.lines.push_back(d.banner);
+            out.push_back(p);
+        }
         if (!d.message.empty())
         {
             TextPanel p;
