@@ -74,6 +74,7 @@ struct CarInstance {
     uint32_t lampRange[2] = {0, 0};   // indices into Scene::ranges (hidden when the pods are fully closed)
     // glow sprites at the lamp dummies (HF* = headlights, TR* = tail lights), as indices into Scene::ranges so the application can switch them
     std::vector<uint32_t> headGlowRanges, tailGlowRanges;
+    std::vector<uint32_t> sirenGlowRanges[2];   // NFS4 siren lamps (dummies S<colour><x><O|E>...): the two flash phases, odd and even
     float placement[16] = {};       // column-major car -> world matrix at the start
     std::string name;
     std::string specPath;   // carp.txt of the unpacked car

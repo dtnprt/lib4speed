@@ -962,7 +962,11 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
             }
             if (nfs4Model)
             {   /* NFS4: <game>/DATA/CARS/<NAME>/CAR.VIV; LibOpenNFS asks for car.viv: a lower case link folder; unpacked to <game>/../exports/cars/<NAME> */
-                const fs::path links = fs::temp_directory_path() / "lib4speed-nfs4-cars" / name;
+                // the link folder carries the folders below CARS (TRAFFIC/SUV and TRAFFIC/PURSUIT/SUV are different cars)
+                std::string linkName = name;
+                for (fs::path up = carDir.parent_path(); !up.empty() && up.filename() != "CARS" && up != up.root_path(); up = up.parent_path())
+                    linkName = up.filename().string() + "_" + linkName;
+                const fs::path links = fs::temp_directory_path() / "lib4speed-nfs4-cars" / linkName;
                 fs::create_directories(links);
                 std::error_code ec;
                 if (!fs::exists(fs::symlink_status(links / "car.viv", ec))) fs::create_symlink(carDir / "CAR.VIV", links / "car.viv", ec);
@@ -982,6 +986,16 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
         {
             error = "cannot read " + (out / "car00.tga").string();
             return false;
+        }
+        if (nfs4Model && !getenv("L4S_NFS4_TGA_RAW"))
+        {   // NFS4 honours the TGA origin bit (descriptor 0x20 = top row first: the pursuit Caprice and Sedan, several traffic cars);
+            // NFS III ignores it (see loadTga)
+            std::ifstream tf(out / "car00.tga", std::ios::binary);
+            char header[18] = {};
+            tf.read(header, 18);
+            if (tf && (uint8_t(header[17]) & 0x20))
+                for (uint32_t y = 0; y < th / 2; ++y)
+                    std::swap_ranges(tex.begin() + size_t(y) * tw * 4, tex.begin() + size_t(y + 1) * tw * 4, tex.begin() + size_t(th - 1 - y) * tw * 4);
         }
         if (nfs4Model)   // NFS4's paint mask: alpha ~223 body (painted), ~164 interior, 255 unpainted; the shader's (NFS III): 117 painted, 255 not
             for (size_t i = 3; i < tex.size(); i += 4)
@@ -1291,12 +1305,18 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
         for (const auto& dm : car.metadata.dummies)
         {
             const std::string dn = lower(dm.name);
-            const bool head = dn.rfind("hf", 0) == 0, tail = dn.rfind("tr", 0) == 0;
-            if ((!head && !tail) || (head && inst.lamps > 0))   // pop-up cars: the headlight glow sits on the lamp pods (below)
+            // NFS4 (FCE4) light dummies: 7 characters, type (H head, T tail, B brake, R reverse, S siren), colour (W, R, B, O, Y),
+            // a flag, the flash phase (N none, O odd, E even) and three digits
+            const bool fce4Light = fce4 && dn.size() == 7 && std::isdigit((unsigned char)dn[4]);
+            const bool siren = fce4Light && dn[0] == 's';
+            const bool head = fce4Light ? dn[0] == 'h' : dn.rfind("hf", 0) == 0;
+            const bool tail = fce4Light ? (dn[0] == 't' || dn[0] == 'b') : dn.rfind("tr", 0) == 0;
+            if ((!head && !tail && !siren) || (head && inst.lamps > 0))   // pop-up cars: the headlight glow sits on the lamp pods (below)
                 continue;
             const glm::vec3 centre = dm.position * scale;
-            const float size = head ? 0.22f : 0.12f;
-            const glm::vec3 colour = head ? glm::vec3(1.0f, 0.93f, 0.75f) : glm::vec3(1.0f, 0.12f, 0.06f);
+            const float size = siren ? 0.30f : head ? 0.22f : 0.12f;
+            glm::vec3 colour = head ? glm::vec3(1.0f, 0.93f, 0.75f) : glm::vec3(1.0f, 0.12f, 0.06f);
+            if (siren) colour = dn[1] == 'b' ? glm::vec3(0.15f, 0.35f, 1.0f) : dn[1] == 'r' ? glm::vec3(1.0f, 0.1f, 0.05f) : glm::vec3(1.0f, 0.95f, 0.85f);
             const size_t glowFirst = scene.vertices.size();
             const float cu[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
             for (const auto& c : cu)
@@ -1311,7 +1331,7 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
             }
             DrawRange glow;
             glow.always = true; glow.first = uint32_t(glowFirst); glow.count = 6; glow.model = inst.bodyModel;
-            (head ? inst.headGlowRanges : inst.tailGlowRanges).push_back(uint32_t(scene.ranges.size()));
+            (siren ? inst.sirenGlowRanges[dn[3] == 'e' ? 1 : 0] : head ? inst.headGlowRanges : inst.tailGlowRanges).push_back(uint32_t(scene.ranges.size()));
             scene.ranges.push_back(glow);
         }
         for (int l = 0; l < inst.lamps; ++l)
