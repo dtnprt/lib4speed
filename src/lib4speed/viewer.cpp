@@ -939,10 +939,12 @@ int main(int argc, char* argv[])
                             sp.sirenDist2 = d2;
                             const float len = std::sqrt(std::max(d2, 1e-4f));
                             sp.sirenPan = glm::dot(d, right) / len;
-                            // Doppler (stand-in, the original's is not ported): closing speed over the speed of sound
-                            const float closing = glm::dot(opps[i - 1]->velocity() - vehicle.velocity(), -d) / len;
-                            const float cents = 1200.f * std::log2(343.f / std::max(100.f, 343.f - closing));
-                            sp.sirenBend = 64 + int(std::lrint(cents * 64.f / 1200.f));
+                            // Doppler: the receding speed s along the line from the listener, 220 / (220 + s) in 16.16, the bend
+                            // is that * 64 (linear: 64 = no shift)
+                            const glm::vec3 dir = d / len;
+                            const float recede = glm::dot(dir, opps[i - 1]->velocity()) - glm::dot(dir, vehicle.velocity());
+                            const int factor = int(220.f / (220.f + recede) * 65536.f);
+                            sp.sirenBend = (factor * 64) >> 16;
                         }
                     }
                     sound.set(sp, dt);

@@ -27,7 +27,7 @@ struct SoundParams {
     int cylinders = 8;
     float master = 0.6f;
     /* NFS4 police siren: the squared distance in metres of the police car that sounds it (< 0: off), its side
-       (-1 left .. 1 right) and the pitch bend 0..127 (64: none; the original's Doppler term is not ported) */
+       (-1 left .. 1 right) and the pitch bend 0..127 (64: none; the Doppler term) */
     float sirenDist2 = -1.f;
     float sirenPan = 0.f;
     int sirenBend = 64;
