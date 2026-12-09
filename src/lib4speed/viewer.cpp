@@ -629,6 +629,24 @@ int main(int argc, char* argv[])
                 if (nfs4)
                 {
                     useNfs4Ai = nfs4Ai.init(trackDir, false, 1, aiError);
+                    if (useNfs4Ai && (sound.active() || SDL_getenv("L4S_SOUND_DUMP")))
+                    {   // the police siren bank: <game>/DATA/AUDIO/SFX/SIREN.BNK (names in any case)
+                        std::filesystem::path at = std::filesystem::path(trackDir).parent_path().parent_path();
+                        for (const char* part : {"audio", "sfx", "siren.bnk"})
+                        {
+                            std::filesystem::path found;
+                            std::error_code ec;
+                            for (const auto& e : std::filesystem::directory_iterator(at, ec))
+                            {
+                                std::string n = e.path().filename().string();
+                                for (char& ch : n) ch = char(std::tolower((unsigned char)ch));
+                                if (n == part) { found = e.path(); break; }
+                            }
+                            at = found;
+                            if (at.empty()) break;
+                        }
+                        if (!at.empty()) sound.loadSiren(at.string());
+                    }
                     if (useNfs4Ai) { nfs4Ai.setLaps(maxLaps); nfs4Ai.setConditions(false, weather != 0); nfs4Ai.addCar(&vehicle, spec, false, 0); }
                 }
                 else useAi = aiWorld.init(trackDir, trackNumber, false, aiError);
@@ -909,10 +927,29 @@ int main(int argc, char* argv[])
                     for (int a = 0; a < 2; ++a) { const auto ts = vehicle.tyreSound(a); sp.tyreSound[a] = ts.sound; sp.tyreStrength[a] = ts.strength; }
                     sp.tyreSlide = vehicle.airborne() ? 0.f : std::min(1.f, std::max(0.f, std::max(vehicle.slideFront(), vehicle.slideRear()) - 2.f) / 6.f) * std::min(1.f, std::max(0.f, std::fabs(vehicle.speed()) - 6.f) / 10.f);
                     sp.impact = vehicle.takeImpact(); sp.airborne = vehicle.airborne();
+                    if (useNfs4Ai)
+                    {   // the siren: the nearest police car with its siren on (car+0x6c4 bit 4)
+                        const glm::vec3 right = -glm::normalize(glm::vec3(placement[0]));
+                        for (size_t i = 1; i < scene.cars.size() && i - 1 < opps.size(); ++i)
+                        {
+                            if (!opps[i - 1] || !nfs4Ai.sirenOn(i)) continue;
+                            const glm::vec3 d = opps[i - 1]->position() - vehicle.position();
+                            const float d2 = glm::dot(d, d);
+                            if (sp.sirenDist2 >= 0.f && d2 >= sp.sirenDist2) continue;
+                            sp.sirenDist2 = d2;
+                            const float len = std::sqrt(std::max(d2, 1e-4f));
+                            sp.sirenPan = glm::dot(d, right) / len;
+                            // Doppler (stand-in, the original's is not ported): closing speed over the speed of sound
+                            const float closing = glm::dot(opps[i - 1]->velocity() - vehicle.velocity(), -d) / len;
+                            const float cents = 1200.f * std::log2(343.f / std::max(100.f, 343.f - closing));
+                            sp.sirenBend = 64 + int(std::lrint(cents * 64.f / 1200.f));
+                        }
+                    }
                     sound.set(sp, dt);
                     static std::FILE* soundDump = SDL_getenv("L4S_SOUND_DUMP") ? std::fopen(SDL_getenv("L4S_SOUND_DUMP"), "wb") : nullptr;
                     if (soundDump) { sound.renderToFile(soundDump, dt); std::fflush(soundDump); }
-                    if (SDL_getenv("L4S_SOUND_TRACE")) std::printf("SND rpm %.0f pedal %d air %d tyre %d %.2f %d %.2f\n", double(sp.rpm), sp.pedal, sp.airTicks, sp.tyreSound[0], double(sp.tyreStrength[0]), sp.tyreSound[1], double(sp.tyreStrength[1]));
+                    if (SDL_getenv("L4S_SOUND_TRACE")) std::printf("SND rpm %.0f pedal %d air %d tyre %d %.2f %d %.2f siren %.1f m pan %.2f bend %d\n", double(sp.rpm), sp.pedal, sp.airTicks, sp.tyreSound[0], double(sp.tyreStrength[0]), sp.tyreSound[1], double(sp.tyreStrength[1]),
+                                                                  sp.sirenDist2 < 0.f ? -1.0 : std::sqrt(double(sp.sirenDist2)), double(sp.sirenPan), sp.sirenBend);
                 }
                 steer = vehicle.steerAngle();
                 carSpeed = vehicle.speed();

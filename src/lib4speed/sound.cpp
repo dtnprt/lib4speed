@@ -64,6 +64,22 @@ bool SoundEngine::loadCar(const std::string& carDir)
     return true;
 }
 
+bool SoundEngine::loadSiren(const std::string& bankPath)
+{
+    std::ifstream f(bankPath, std::ios::binary);
+    const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), {});
+    auto bank = std::make_shared<SoundBank>();
+    if (!bank->load(bytes) || bank->sounds.size() < 2 || bank->sounds[0].zones.empty() || bank->sounds[1].zones.empty())
+    {
+        SDL_Log("sound: no siren samples in %s", bankPath.c_str());
+        return false;
+    }
+    if (m_stream) SDL_LockAudioStream(m_stream);
+    m_siren = bank;
+    if (m_stream) SDL_UnlockAudioStream(m_stream);
+    return true;
+}
+
 void SoundEngine::set(const SoundParams& p, float dt)
 {
     m_rpm = p.rpm; m_redline = std::max(1000.f, p.redline); m_throttle = p.throttle; m_speed = p.speed; m_slide = p.tyreSlide;
@@ -112,6 +128,26 @@ void SoundEngine::set(const SoundParams& p, float dt)
             }
             m_tyreBend[a] = bend;
             m_tyreVol[a] = vol * sfxVolume * 63 >> 14;   // channels 8..11: SNDvol(x * * 63 >> 14)
+        }
+        // the siren (->): audible within 75 m, the volume falls with the squared distance
+        if (!m_siren || p.sirenDist2 < 0.f)
+        {   // the voice stops
+            m_sirenPhase = -1; m_sirenSample = -1;
+        }
+        else
+        {
+            const int vol = std::max(0, int((5625.f - std::min(p.sirenDist2, 5625.f)) * 127.f / 5625.f));
+            auto rnd = [this](int n) { m_sirenRng = m_sirenRng * 1103515245u + 12345u; return int((m_sirenRng >> 16) % uint32_t(n)); };
+            if (m_sirenPhase < 0) { m_sirenPhase = 0; m_sirenCount = 0; m_sirenUntil = 240 + rnd(120); }   // starts with the wail
+            else if (++m_sirenCount == m_sirenUntil)
+            {
+                m_sirenPhase ^= 1; m_sirenCount = 0;
+                m_sirenUntil = m_sirenPhase == 0 ? 240 + rnd(120) : 120 + rnd(60);
+            }
+            m_sirenSample = m_sirenPhase;
+            m_sirenVol = vol * sfxVolume * 63 >> 14;
+            m_sirenBend = std::min(std::max(p.sirenBend, 0), 127);
+            m_sirenPan = std::min(std::max(p.sirenPan, -1.f), 1.f);
         }
     }
 }
@@ -269,6 +305,39 @@ void SoundEngine::render(float* out, int frames)
                 tv.pos += step;
             }
         }
+    if (m_siren)
+    {   // the siren voice: sample 0 or 1 of the siren bank, looped, panned
+        TyreVoice& sv = m_sirenVoice;
+        const int sample = m_sirenSample.load();
+        if (sample != sv.sample) { sv.sample = sample; sv.pos = 0.0; }
+        if (sample >= 0 && size_t(sample) < m_siren->sounds.size() && !m_siren->sounds[size_t(sample)].zones.empty())
+        {
+            const SoundZone& z = m_siren->sounds[size_t(sample)].zones[0];
+            const int cents = z.baseCents + (m_sirenBend.load() - 64) * z.bendRangeCents / 64;
+            const double step = std::exp2(double(cents) / 1200.0) * double(z.rate) / double(kRate);
+            const float gain = float(m_sirenVol.load()) / 127.f * float(z.volume) / 127.f * master * 0.5f;
+            const float pan = m_sirenPan.load();
+            const float side[2] = {std::sqrt(0.5f * (1.f - pan)), std::sqrt(0.5f * (1.f + pan))};
+            const int frames0 = int(z.pcm.size()) / z.channels;
+            const int loopEnd = z.loopEnd >= 0 ? std::min(z.loopEnd, frames0 - 1) : frames0 - 1;
+            for (int i = 0; i < frames; ++i)
+            {
+                if (sv.pos > double(loopEnd))
+                {
+                    if (z.loopStart < 0) break;
+                    sv.pos -= double(loopEnd + 1 - z.loopStart);
+                }
+                const int k = int(sv.pos);
+                const float f = float(sv.pos - k);
+                const int k1 = k + 1 > loopEnd ? (z.loopStart >= 0 ? z.loopStart : k) : k + 1;
+                const float x0 = z.pcm[size_t(k * z.channels)], x1 = z.pcm[size_t(k1 * z.channels)];
+                const float x = (x0 + (x1 - x0) * f) * (1.f / 32768.f) * gain;
+                out[2 * i] += x * side[0] * 1.41421356f;
+                out[2 * i + 1] += x * side[1] * 1.41421356f;
+                sv.pos += step;
+            }
+        }
+    }
     for (int i = 0; i < 2 * frames; ++i) out[i] = std::max(-1.f, std::min(1.f, out[i]));
 }
 

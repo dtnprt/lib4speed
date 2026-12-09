@@ -26,6 +26,11 @@ struct SoundParams {
     int pedal = -1;             // car+0x508: the smoothed throttle byte 0..255 (-1: from throttle)
     int cylinders = 8;
     float master = 0.6f;
+    /* NFS4 police siren: the squared distance in metres of the police car that sounds it (< 0: off), its side
+       (-1 left .. 1 right) and the pitch bend 0..127 (64: none; the original's Doppler term is not ported) */
+    float sirenDist2 = -1.f;
+    float sirenPan = 0.f;
+    int sirenBend = 64;
 };
 
 class SoundEngine {
@@ -35,6 +40,8 @@ public:
     void set(const SoundParams& p, float dt = 1.f / 60.f);   // call every frame
     /* the engine samples of a car folder (gamedata/carmodel/<name>): false = no bank, the synthesiser plays */
     bool loadCar(const std::string& carDir);
+    /* NFS4: the siren bank (DATA/AUDIO/SFX/SIREN.BNK; samples 0 wail and 1 yelp) */
+    bool loadSiren(const std::string& bankPath);
     void setMuted(bool m) { m_muted = m; }
     bool muted() const { return m_muted; }
     bool active() const { return m_stream != nullptr; }
@@ -65,6 +72,13 @@ private:
     int m_tyreStarted[2] = {-1, -1};   // main thread: the sample of the channel (])
     struct TyreVoice { int sample = -1; double pos = 0.0; };
     TyreVoice m_tyreVoice[2];
+    // the siren : wail (sample 0) for 240..359 ticks, yelp (sample 1) for 120..179, alternating while it sounds
+    std::shared_ptr<SoundBank> m_siren;
+    std::atomic<int> m_sirenSample{-1}, m_sirenVol{0}, m_sirenBend{64};
+    std::atomic<float> m_sirenPan{0.f};
+    int m_sirenCount = 0, m_sirenUntil = 0, m_sirenPhase = -1;   // main thread
+    uint32_t m_sirenRng = 0x5eed;
+    TyreVoice m_sirenVoice;
     // synth state
     double m_phase = 0.0, m_rpmSmooth = 900.0, m_thr = 0.0, m_slideSmooth = 0.0, m_speedSmooth = 0.0;
     float m_burble = 0.f, m_lp1 = 0.f, m_lp2 = 0.f, m_noiseLp = 0.f, m_squealPhase = 0.f, m_impactEnv = 0.f, m_impactPhase = 0.f;
