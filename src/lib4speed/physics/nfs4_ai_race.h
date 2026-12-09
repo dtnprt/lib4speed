@@ -41,6 +41,9 @@ public:
     /* the roadblock objects in viewer coordinates: flares and barriers (the pool of 6, Median or HayBale) */
     struct Prop { bool barrier = false; int index = 0; float pos[3] = {}, forward[3] = {0, 0, 1}, up[3] = {0, 1, 0}; };
     std::vector<Prop> props();
+    int tickets(size_t slot) const { return slot < m_cars.size() ? const_cast<Nfs4AiRace*>(this)->rec(m_cars[slot].rec).i(0x2b0) : 0; }   // racer+0x2b0
+    bool arrested(size_t slot) const { return slot < m_cars.size() && const_cast<Nfs4AiRace*>(this)->rec(m_cars[slot].rec).i(0x2ac) == 4; }   // out of the race: the ticket limit
+    bool policeInRace() const { for (const Car& c : m_cars) if (c.police) return true; return false; }
     uint32_t humanState(size_t slot) const { return slot < m_cars.size() ? const_cast<Nfs4AiRace*>(this)->rec(m_cars[slot].rec).u(0x688) : 0u; }
     bool heldByPolice(size_t slot) const { const uint32_t s = humanState(slot); return s == 5 || s == 6; }
     void placeOnGrid();            // the original's grid (measured): a car every 3 slices before the line, alternating sides, the player at the back

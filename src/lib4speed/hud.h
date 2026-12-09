@@ -21,6 +21,7 @@ struct HudData {
     float raceTime = 0, lapTime = 0, bestLap = -1;
     std::string message;           // e.g. "Police in sight"
     std::string banner;            // a big message in the middle (countdown, BUSTED)
+    int tickets = -1;              // NFS4 Hot Pursuit: the racer's tickets (-1: not shown)
     std::string carName;
 };
 

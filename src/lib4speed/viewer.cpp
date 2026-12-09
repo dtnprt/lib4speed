@@ -869,7 +869,7 @@ int main(int argc, char* argv[])
                     if (stuck > 2.5f) { vehicle.respawn(); stuck = 0.f; }
                 }
                 if (useNfs4Ai && virtualTime < kNfs4Countdown) { in.throttle = 0.f; in.brake = 0.f; in.handbrake = 1.f; }   // held until the green light
-                if (useNfs4Ai && nfs4Ai.heldByPolice(0))
+                if (useNfs4Ai && (nfs4Ai.heldByPolice(0) || nfs4Ai.arrested(0)))
                 {   // pulled over by the police (states 5/6): no controls, the car brakes to a stop until the bust is over
                     in.throttle = 0.f; in.steer = 0.f; in.handbrake = 1.f;
                     in.brake = vehicle.speed() > 1.f ? 1.f : 0.f;   // braking at a standstill would select reverse
@@ -1231,8 +1231,10 @@ int main(int argc, char* argv[])
                 hd.lap = std::min(std::max(1, nfs4Ai.lap(0) + 1), maxLaps);   // the player starts behind the line
                 if (virtualTime < kNfs4Countdown) hd.message = std::to_string(int(std::ceil(kNfs4Countdown - virtualTime)));
                 else if (virtualTime < kNfs4Countdown + 1.f) hd.message = "GO";
-                else if (nfs4Ai.humanState(0) == 5) hd.banner = "PULL OVER";   // state 5: the police pull the player over
-                else if (nfs4Ai.humanState(0) == 6) hd.banner = "BUSTED";      // state 6: stopped, held until the bust is over
+                else if (nfs4Ai.arrested(0)) hd.banner = "ARRESTED";               // the game's text: the last ticket ends the race
+                else if (nfs4Ai.humanState(0) == 5) hd.banner = "PULL OVER";   // state 5: the police pull the player over (own text)
+                else if (nfs4Ai.humanState(0) == 6) hd.banner = "TICKETED";    // state 6: stopped until the bust is over (the game's text)
+                if (nfs4Ai.policeInRace()) hd.tickets = nfs4Ai.tickets(0);
             }
             hd.lapTime = raceRunning ? virtualTime - lapStart : 0.f;
             hd.carName = "car";

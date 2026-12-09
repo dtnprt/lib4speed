@@ -56,6 +56,13 @@ public:
             std::snprintf(b, sizeof(b), "best %s", fmtTime(d.bestLap).c_str()); p.lines.emplace_back(b);
             out.push_back(p);
         }
+        if (d.tickets >= 0)
+        {   // the original's RacerTickets box (top right)
+            TextPanel p;
+            p.anchor = TextPanel::TopRight; p.scale = big; p.background = 0.4f;
+            std::snprintf(b, sizeof(b), "TICKETS %d", d.tickets); p.lines.emplace_back(b);
+            out.push_back(p);
+        }
         if (!d.banner.empty())
         {
             TextPanel p;
