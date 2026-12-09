@@ -842,6 +842,13 @@ int main(int argc, char* argv[])
                     if (stuck > 2.5f) { vehicle.respawn(); stuck = 0.f; }
                 }
                 if (useNfs4Ai && virtualTime < kNfs4Countdown) { in.throttle = 0.f; in.brake = 0.f; in.handbrake = 1.f; }   // held until the green light
+                if (useNfs4Ai && nfs4Ai.heldByPolice(0))
+                {   // pulled over by the police (states 5/6): no controls, the car brakes to a stop until the bust is over
+                    in.throttle = 0.f; in.steer = 0.f; in.handbrake = 1.f;
+                    in.brake = vehicle.speed() > 1.f ? 1.f : 0.f;   // braking at a standstill would select reverse
+                    static bool told = false;
+                    if (!told) { std::printf("t %5.1f s  pulled over by the police\n", double(virtualTime)); told = true; }
+                }
                 lastInput = in;
                 vehicle.step(dt, in);
                 if (!script.empty() || autopilot)

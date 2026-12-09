@@ -36,6 +36,8 @@ public:
     void setConditions(bool night, bool weather);   // before addCar: the parked time of traffic grows
     void setTicketsToLose(int n) { m_w.ticketsToLose = n; }   // the game's (Hot Pursuit option)
     bool policeCar(size_t slot) const { return slot < m_cars.size() && m_cars[slot].police; }
+    /* the police pull the car over (states 5 and 6): the application takes the controls away and brakes */
+    bool heldByPolice(size_t slot) const { if (slot >= m_cars.size()) return false; const uint32_t s = const_cast<Nfs4AiRace*>(this)->rec(m_cars[slot].rec).u(0x688); return s == 5 || s == 6; }
     void placeOnGrid();            // the original's grid (measured): a car every 3 slices before the line, alternating sides, the player at the back
     void setRaceStarted(bool started);
     void setLaps(int laps) { m_laps = laps; }

@@ -985,6 +985,47 @@ void nfs4AiMarkHumanNear(const Nfs4AiWorld& w, Nfs4Rec car)
         if (nfs4AiHumanNear(w, car, w.rec(w.humanCars[i]))) { car.b(0x69c) |= 1; break; }
 }
 
+bool nfs4AiHumanTask(const Nfs4AiWorld& w, Nfs4Rec car)
+{   // (after; jump table): states 1 racing, 5 pulled over by the police, 6 stopped for the bust
+    const uint32_t state = car.u(0x688);
+    Nfs4Rec rec = w.rec(car.u(0x5b4));
+    const bool busted = car.u(0x5b4) != 0 && rec.i(0) == 2;
+    if (state <= 1)
+    {   // lane span, humans around, the near mark (the police's needs car+0x69c), then the bust test
+        nfs4AiLaneSpan(w, car);
+        nfs4AiHumansAround(w, car);
+        nfs4AiMarkHumanNear(w, car);
+        if (busted)
+        {
+            car.u(0x688) = 5;
+            rec.i(0x34) = w.tick + 0x140;
+            car.b(0x1f8) |= 2;
+        }
+        return true;
+    }
+    if (state == 5)
+    {   // the AI pulls the car over (not ported, the application brakes); on the ground and slower
+        // than 3 m/s or after the time at rec+0x34: stopped
+        nfs4AiLaneSpan(w, car);
+        if ((car.u(0x1a4) & 0xffff) != 0 || !(double(car.f(0x80)) > 0.9)) return true;
+        if (double(car.f(0x824)) < 3.0 || w.tick > rec.i(0x34)) car.u(0x688) = 6;
+        return true;
+    }
+    if (state == 6)
+    {   // held until the bust is over (the pursuit record leaves state 2 or has no chasers), then free and put on 6 slices
+        car.i(0x804) = 0;
+        if (busted && rec.i(0x3c) != 0) return true;
+        car.b(0x1f8) &= 0xfd;
+        if (car.u(0x5b4) != 0) rec.i(0) = 0;
+        car.b(0x5a9) &= 0xfe;
+        const bool finished = (car.b(0x1f8) & 1) && (car.i(0x2ac) == 3 || car.i(0x2ac) == 4);
+        if (!finished) w.resetAhead = 6;   // car_user_reset 6 slices on
+        car.u(0x688) = 1;
+        return true;
+    }
+    return false;   // 2, 3, 4: not ported
+}
+
 void nfs4AiTurnedAround(Nfs4Rec car, bool reverse)
 {
     if (!(car.b(0x5a9) & 0x10)) return;

@@ -230,6 +230,7 @@ int nfs4HeadingDifference(int a, int b);                                       /
 float nfs4Distance(const float* a, const float* b);                            // |a - b|
 bool nfs4AiHumanNear(const Nfs4AiWorld& w, Nfs4Rec car, Nfs4Rec human);       // within 150 m (shrunk by race options)
 void nfs4AiMarkHumanNear(const Nfs4AiWorld& w, Nfs4Rec car);                  // car+0x69c bit 0: a human is near
+bool nfs4AiHumanTask(const Nfs4AiWorld& w, Nfs4Rec car);                       // the human car's task : states 1 racing, 5 pulled over, 6 stopped (bust); false = 2..4
 void nfs4AiTurnedAround(Nfs4Rec car, bool reverse);                            // clears car+0x5a9 bit 0x10 once turned 70..105 degrees
 void nfs4AiPullOverStop(Nfs4Rec car);                                          // pulling over: desired speed 0
 void nfs4AiClearLaneVotes(const Nfs4AiWorld& w);

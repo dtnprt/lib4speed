@@ -365,7 +365,7 @@ void Nfs4AiRace::addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer
     r.u(0x474) = c.perf;
     r.i(0x4e0) = int(spec.minRpm);
     r.u(0x5a8) = c.traffic || c.police ? 0x10002 : 0x10000;   // traffic and police: a new car, parked by its first brain call
-    r.u(0x5b4) = c.wait;
+    r.u(0x5b4) = c.police ? 0u : c.wait;   // racers: their pursuit record; police: the chased racer's record, set by the chase start
     r.f(0x81c) = 1.f;
     nfs4AiHornInitSlot(m_w, r);
     m_cars.push_back(c);
@@ -556,7 +556,13 @@ void Nfs4AiRace::tick()
     rankCars();
     for (Car& c : m_cars)
     {
-        if (!c.computer) continue;
+        if (!c.computer)
+        {   // the human car's task: racing, pulled over and stopped by the police (the police see the player through car+0x69c)
+            m_w.resetAhead = 0;
+            if (m_started) nfs4AiHumanTask(m_w, rec(c.rec));
+            if (m_w.resetAhead > 0) resetCar(c, m_w.resetAhead);
+            continue;
+        }
         m_w.resetAhead = 0;
         if (c.traffic || c.police)
         {
@@ -598,6 +604,9 @@ void Nfs4AiRace::tick()
                         double(r.lateralPosition()), double(r.lateralTarget()), r.lane(), r.i(0x688), r.i(0x2a4));
             if (c.traffic) std::printf(" T gate %d task %d shown %d wait %d", r.i(0x5bc), r.i(0x684), r.b(4), r.i(0x5dc));
             if (c.police) std::printf(" P gate %d state %d shown %d chase %x siren %d", r.i(0x5bc), r.i(0x6bc), r.b(4), r.u(0x5b0), (r.b(0x6c4) & 0x10) != 0);
+            if (!c.computer)
+                std::printf(" H hs %d busted %d 1f8 %x 5a9 %x 69c %x 5b4 %x v824 %.1f over %.1f", r.i(0x688), r.u(0x5b4) ? rec(r.u(0x5b4)).i(0) : -1, unsigned(r.b(0x1f8)), unsigned(r.b(0x5a9)), unsigned(r.b(0x69c)), r.u(0x5b4), double(r.f(0x824)),
+                            r.u(0x5b4) ? double(rec(r.u(0x5b4)).f(0x2c)) : 0.0);
         }
         std::printf("\n");
         std::fflush(stdout);
