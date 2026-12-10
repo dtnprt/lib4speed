@@ -35,6 +35,16 @@ public:
         }
         return false;
     }
+    /* the game's track number: the index of the folder name in its table (Hills 0 .. Empire 18), -1 when unknown */
+    static int trackNumber(const std::string& folder)
+    {
+        static const char* const kNames[] = {"HILLS", "GERMANY", "COASTAL", "PARK", "FRANCE", "UK", "SNOWY", "GT1", "GT2", "GT3",
+            "HOMETOWN", "REDROCK", "ATLANTIC", "ROCKYPAS", "COUNTRY", "LOSTCANY", "AQUATICA", "SUMMIT", "EMPIRE"};
+        std::string up = folder;
+        for (char& ch : up) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+        for (int i = 0; i < int(sizeof kNames / sizeof kNames[0]); ++i) if (up == kNames[i]) return i;
+        return -1;
+    }
     bool empty() const { return m_data.empty(); }
     int count() const { return int(m_data.size() / 0x54); }
     /* the car's slice (car+0xf8) as the AI tracks it: the nearest centre the first time, then steps while the car is past the

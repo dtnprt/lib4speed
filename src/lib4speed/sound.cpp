@@ -173,8 +173,8 @@ void SoundEngine::tickNfs4(const SoundParams& p, int bend, int throttle)
     const int master = (level + extra) * engineVolume * loud >> 14;
     {   /* the wind (-> voice, GEN.BNK sample 0, pitch 64): twice the speed, + a quarter on the road kinds 2, 10..13
            (car+0x1d8) after + 30 on a covered road, 0..127; outside the car * 6 / 10; times the engine's loudness
-           term (bend + 40) * near >> 7; level (car level + 25) * engine volume * w >> 14. Not ported: the bridge rumble,
-           the second bump 0x1d (car+0xa0c, car+0x80 / car+0x19c thresholds) */
+           term (bend + 40) * near >> 7; level (car level + 25) * engine volume * w >> 14. Not ported: the second bump 0x1d (GEN.BNK 0x1d, pitch 0x40, same counter, while a tyre is flat: car+0xa0c wheel bits, on the ground, up . road normal
+           car+0x80 > 0.9, speed car+0x19c > 5); this port has no flat tyres */
         const int w0 = 2 * std::abs(int(std::lrint(p.carSpeed)));
         int w = w0;
         if (p.covered) w += 30;   // (the pitch 0x5e stored with it is overwritten at)
@@ -185,18 +185,30 @@ void SoundEngine::tickNfs4(const SoundParams& p, int bend, int throttle)
                0x12), pitch 0x28, centred, level 50 * effects volume * min(2|v|, 127) >> 14 */
             const int period = std::max(8 - w0 / 16, 3);
             m_bumpCounter = (m_bumpCounter + 1) % period;
-            if (m_bumpCounter == 0 && !p.airborne)
+            if (m_bumpCounter == 0 && !p.airborne && p.track != 0x12)
             {
                 if (std::getenv("L4S_SOUND_TRACE")) std::printf("BUMP road kind %d period %d vol %d\n", kind, period, 50 * 127 * std::min(w0, 127) >> 14);
                 playShot(0x1c, 0x28, 50 * 127 * std::min(w0, 127) >> 14, 0.f);
             }
         }
-        w = std::min(w, 127);   // after the road kind and the bridge rumble (not ported)
+        {   /* the bridge rumble: on Park (3) slices 0x241..0x250 and Snowy (6) 0x24b..0x259 it toggles 0 / 30
+               whenever the car's cursor enters a new slice (car+0x140 set by the polygon query), kept otherwise; 0 elsewhere */
+            const bool bridge = (p.track == 3 && p.slice >= 0x241 && p.slice <= 0x250) || (p.track == 6 && p.slice >= 0x24b && p.slice <= 0x259);
+            if (!bridge) m_rumble = 0;
+            else if (p.slice != m_rumbleSlice)
+            {
+                m_rumble = m_rumble == 0 ? 30 : 0;
+                if (std::getenv("L4S_SOUND_TRACE")) std::printf("RUMBLE track %d slice %d rumble %d\n", p.track, p.slice, m_rumble);
+            }
+            m_rumbleSlice = p.slice;
+            w += m_rumble;
+        }
+        w = std::min(w, 127);   // after the road kind and the bridge rumble
         if (!p.interior) w = w * 6 / 10;
         const int term = std::min(std::max((bend + 0x28) * near >> 7, 0), 127);
         w = w * term >> 7;
         m_windVol = (level + 25) * engineVolume * w >> 14;
-        m_windBend = 0x40;   // 0x40 + the bridge rumble (0 / 30 alternating on tracks 3 and 6, slices 0x241..0x250 / 0x24b..0x259)
+        m_windBend = 0x40 + m_rumble;
     }
     /* the own horn (while car+0x456 is set): careng.bnk sample 3 (0x7f of GEN.BNK with the flags 0xc0,
        not ported) on channel 0x10 (0x11 for the second player), volume the distance term, pitch 64 * Doppler (64 for the own
