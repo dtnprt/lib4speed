@@ -519,10 +519,11 @@ bool loadScene(const std::string& trackDirectory, Scene& scene, std::string& err
                     }
                     scene.groundNormals.insert(scene.groundNormals.end(), nrm, nrm + 3);
                     scene.groundSurface.push_back(surf);
-                    {   // NFS4: the road kind of the polygon (byte 8 of the record under the car & 0x1f = HS polyVroadData flags[4]); the high-res track chunk has one record per quad
+                    {   // NFS4: the road kind of the polygon (byte 8 of the record under the car & 0x1f = HS polyVroadData flags[4]) and its bit 0x20
+                        // (a covered road, the wind + 30); the high-res track chunk has one record per quad
                         uint8_t kind = 255;
                         if (entityIndex == 0 && frd4Loaded && blockIndex < frd4.trackBlocks.size() && i / 6 < frd4.trackBlocks[blockIndex].polyVroadData.size())
-                            kind = uint8_t(frd4.trackBlocks[blockIndex].polyVroadData[i / 6].flags[4] & 0x1f);
+                            kind = uint8_t(frd4.trackBlocks[blockIndex].polyVroadData[i / 6].flags[4] & 0x3f);
                         scene.groundRoadKind.push_back(kind);
                     }
                     {   // origin of the polygon's plane: vertex 1 of the quad (the 6 vertices of a quad are v0 v1 v2 v0 v2 v3)

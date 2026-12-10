@@ -172,11 +172,12 @@ void SoundEngine::tickNfs4(const SoundParams& p, int bend, int throttle)
     constexpr int engineVolume = 127;                    // the engine volume of the options
     const int master = (level + extra) * engineVolume * loud >> 14;
     {   /* the wind (-> voice, GEN.BNK sample 0, pitch 64): twice the speed, + a quarter on the road kinds 2, 10..13
-           (car+0x1d8), 0..127; outside the car * 6 / 10; times the engine's loudness term (bend + 40) * near >> 7; level (car level
-           + 25) * engine volume * w >> 14. Not ported: + 30 in segments with flag 0x20, the bridge rumble, the
-           second bump 0x1d (car+0xa0c, car+0x80 / car+0x19c thresholds) */
+           (car+0x1d8) after + 30 on a covered road, 0..127; outside the car * 6 / 10; times the engine's loudness
+           term (bend + 40) * near >> 7; level (car level + 25) * engine volume * w >> 14. Not ported: the bridge rumble,
+           the second bump 0x1d (car+0xa0c, car+0x80 / car+0x19c thresholds) */
         const int w0 = 2 * std::abs(int(std::lrint(p.carSpeed)));
         int w = w0;
+        if (p.covered) w += 30;   // (the pitch 0x5e stored with it is overwritten at)
         const int kind = p.roadKind;
         if (kind == 2 || (kind >= 10 && kind <= 13)) w += w / 4;   // the rough road kinds (the 0x18 / 0x5e stored with it are overwritten at)
         if (kind == 7 || kind == 12)

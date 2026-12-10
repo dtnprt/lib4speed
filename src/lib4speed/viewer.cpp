@@ -10,6 +10,7 @@
 #include "skid.h"
 #include "particles.h"
 #include "sound.h"
+#include "nfs4_vroad.h"
 #include "road.h"
 #include "scene.h"
 #include "parity.h"
@@ -570,6 +571,8 @@ int main(int argc, char* argv[])
     bool useAi = false;
     constexpr float kNfs4Countdown = 3.f;   // s before the start (NFS4 races)
     physics::Nfs4AiRace nfs4Ai;          // NFS4 tracks: the ported NFS4 AI (brain, motion)
+    Nfs4Vroad nfs4Vroad;                 // NFS4 tracks: the virtual road for the own car's slice (the covered road of the wind)
+    int playerSlice = -1;
     bool useNfs4Ai = false;
     std::vector<float> oppWheelSpin;
     std::vector<int> progLast;           // race progress in road points: [0] the player, [1 + i] opponent i (unwrapped index)
@@ -626,6 +629,7 @@ int main(int argc, char* argv[])
         {
             ground.build(scene.groundTriangles, scene.groundNormals, scene.groundSurface, scene.groundOrigins);
             ground.setRoadKinds(scene.groundRoadKind);
+            if (nfs4) nfs4Vroad.load(trackDir);
             soundRedline = float(spec.redlineRpm);
             soundIdle = float(spec.minRpm);
             if (sound.active() || SDL_getenv("L4S_SOUND_DUMP"))
@@ -951,6 +955,12 @@ int main(int argc, char* argv[])
                     sp.engineDamage = vehicle.damage()[9];
                     sp.horn = hornHeld;
                     sp.roadKind = vehicle.roadKind(); sp.weatherSet = vehicle.weather();
+                    {   // covered road when the polygon under the car has bit 0x20, else the slice side kind 2
+                        const glm::vec3 g = vehicle.originGame();
+                        const float gp[3] = {g.x, g.y, g.z};
+                        nfs4Vroad.follow(playerSlice, gp);
+                        sp.covered = vehicle.roadCovered() || nfs4Vroad.coveredSide(playerSlice, gp);
+                    }
                     {   // the listener of the NFS4 engine tables: the camera of the last frame
                         const glm::vec3 d = vehicle.position() - pos;
                         const float len = glm::length(d);
@@ -1004,7 +1014,7 @@ int main(int argc, char* argv[])
                     sound.set(sp, dt);
                     static std::FILE* soundDump = SDL_getenv("L4S_SOUND_DUMP") ? std::fopen(SDL_getenv("L4S_SOUND_DUMP"), "wb") : nullptr;
                     if (soundDump) { sound.renderToFile(soundDump, dt); std::fflush(soundDump); }
-                    if (SDL_getenv("L4S_SOUND_TRACE")) std::printf("SND rpm %.0f pedal %d air %d kind %d tyre %d %.2f %d %.2f siren %.1f m pan %.2f bend %d\n", double(sp.rpm), sp.pedal, sp.airTicks, sp.roadKind, sp.tyreSound[0], double(sp.tyreStrength[0]), sp.tyreSound[1], double(sp.tyreStrength[1]),
+                    if (SDL_getenv("L4S_SOUND_TRACE")) std::printf("SND rpm %.0f pedal %d air %d kind %d cov %d tyre %d %.2f %d %.2f siren %.1f m pan %.2f bend %d\n", double(sp.rpm), sp.pedal, sp.airTicks, sp.roadKind, int(sp.covered), sp.tyreSound[0], double(sp.tyreStrength[0]), sp.tyreSound[1], double(sp.tyreStrength[1]),
                                                                   sp.sirenDist2 < 0.f ? -1.0 : std::sqrt(double(sp.sirenDist2)), double(sp.sirenPan), sp.sirenBend);
                 }
                 steer = vehicle.steerAngle();

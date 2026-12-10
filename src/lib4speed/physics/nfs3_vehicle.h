@@ -47,6 +47,8 @@ public:
     void absorbCarBody(const physics::CarBody& b, bool tried, bool strong);
     void setWeather(int w) { m_weather = w; }
     int weather() const { return m_weather; }
+    glm::vec3 originGame() const { return m_originG; }   // car+0x98 in game coordinates
+    bool roadCovered() const { return m_roadCovered; }   // NFS4: byte 8 of the record under the car has bit 0x20 (the wind + 30)
     int roadKind() const { return m_roadKind; }   // NFS4 car+0x1d8 (sounds: wind, bumps, impact ids) // the road condition: 0 dry, 1 wet (the original's when the race has weather)
     void parityTick(int steer, int thr, int brk, int btn = 0);
     /* test harness: for every tick of a memory dump of the original (lockstep.h) load its complete car state, run one tick and compare with the original's next one */
@@ -197,6 +199,7 @@ private:
     float m_lastImpulse = 0.f;             // car+0x168 of this tick
     uint8_t m_underFlags = 0xc0;   // car+0x188: the flag byte of the road polygon under the car; 0x40: test the fixed objects, 0x80: test the walls
     int m_underType = -1;   // type of the polygon under the car origin (car+0x18c)
+    bool m_roadCovered = false;   // NFS4: (flags[4] & 0x20) of the polygon under the origin
     int m_roadKind = 1;     // NFS4 car+0x1d8: the road kind under the origin (HS polyVroadData flags[4] & 0x1f), 1 without a polygon
     TyreSound m_tyreSound[2];
     std::vector<ParticleEmit> m_emits;
