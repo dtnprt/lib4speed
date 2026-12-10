@@ -1102,6 +1102,7 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
         CarInstance inst;
         inst.name = name;
         inst.specPath = (out / "carp.txt").string();
+        inst.sourceDir = carDir.string();
         for (size_t c = 0; c < car.metadata.colours.size(); ++c)
         {
             const glm::vec3 p3 = glm::clamp(glm::vec3(car.metadata.colours[c].colour) * 2.f, glm::vec3(0.f), glm::vec3(1.f));
@@ -1333,7 +1334,7 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
             DrawRange glow;
             glow.always = true; glow.first = uint32_t(glowFirst); glow.count = 6; glow.model = inst.bodyModel;
             if (siren)
-            {   // the light renderer : period 2^digit 5 (default 5), offset 3 * digit 6, O / E opposite phases
+            {   // the light renderer: period 2^digit 5 (default 5), offset 3 * digit 6, O / E opposite phases
                 CarInstance::SirenLamp lamp;
                 lamp.range = uint32_t(scene.ranges.size()); lamp.firstVertex = uint32_t(glowFirst);
                 lamp.colour[0] = colour.r; lamp.colour[1] = colour.g; lamp.colour[2] = colour.b; lamp.size = size;

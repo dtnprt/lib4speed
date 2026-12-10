@@ -1,47 +1,47 @@
 # lib4speed: missing functions and bugs (inventory 2026-11-22)
 
 Status of the NFS III engine work (viewer `build/lib4speed-viewer`, source `src/lib4speed`). Order inside each section = my proposed priority.
-Legend: [ ] open, [x] done, [?] unclear, needs a check against the original.
+Legend: open, [x] done, [?] unclear, needs a check against the original.
 
 ## A. Not playable yet (blockers for "NFS3 completely playable")
 1. [~] Driving: FIRST VERSION DONE (2026-11-22: bicycle model from carp.txt on the virtual road, see world-renderer-status.md "DRIVING MODEL"); still open: surfaces, suspension/jumps, tire marks, tuning against the original, the other cars' data (only the Corvette was measured), carp fields not used yet. Originally: needs physics (carp.txt: LibOpenNFS' CarpFile prints "Could not find number in line" warnings, so the file is only partly parsed), ground contact
    (virtual road height/normal per `vroad` point, FRD surface), steering/throttle/brake/gears, wheel suspension/body roll (wheel spin and steering are only animated).
-2. [ ] Input: only debug keys (arrows: speed/steer, C paint, L lights, F1-F3, F9). No key/gamepad mapping, no config.
-3. [ ] Race logic: start grid/countdown (start.dat of the original is missing in the data), checkpoints/laps from the virtual road, timer, positions, finish, wrong way.
+2. Input: only debug keys (arrows: speed/steer, C paint, L lights, F1-F3, F9). No key/gamepad mapping, no config.
+3. Race logic: start grid/countdown (start.dat of the original is missing in the data), checkpoints/laps from the virtual road, timer, positions, finish, wrong way.
 4. [~] Opponents: STAND-IN DONE (2026-12-06): --opponents <n> / L4S_OPPONENTS (viewer): n cars of other models on a grid ahead of the player, each with its own Nfs3Vehicle, driven by the autopilot logic (pure pursuit, speed by curvature, not the original's AI), they start with the player's first throttle (L4S_OPP_GO=1 at once), car against car collision between all of them (Nfs3Vehicle::setEarlierCars: the later car tests against the earlier ones, player first), race position in the HUD from the unwrapped road index. TODO: the original's AI (opponent controller around - in nfs3.exe, speeds*.bin, personalities, skill levels), traffic, cops, grid positions of the original, lap counting / finish for all, opponent sounds, lights. Original: traffic (17 traffic + 6 pursuit models load), cops (pursuit); AI tables (carp.txt aiAcc*) unused.
-5. [ ] Collisions: car-car, car-wall, car-objects (smackable signs), damage.
-6. [ ] Cameras (C cycles: heli, in car, bumper, roof, high, low; paint moved to P). Details to do later (user 2026-12-06: positions later, more views possible):
-   - heights / distances were measured at a standstill from the original (mode ids poked into the camera slot; names from the camera name table : 1 In Car, 2 Bumper, 3 Heli, 4 Roof, 5 High, 6 Low): check them again in motion; the user thought the chase camera looked too low (not verified, old code was 2.35 m above the car origin, now 1.72 as measured).
+5. Collisions: car-car, car-wall, car-objects (smackable signs), damage.
+6. Cameras (C cycles: heli, in car, bumper, roof, high, low; paint moved to P). Details to do later (user 2026-12-06: positions later, more views possible):
+   - heights / distances were measured at a standstill from the original (mode ids poked into the camera slot; names from the camera name table: 1 In Car, 2 Bumper, 3 Heli, 4 Roof, 5 High, 6 Low): check them again in motion; the user thought the chase camera looked too low (not verified, old code was 2.35 m above the car origin, now 1.72 as measured).
    - mode 6 (Low) measured identical to In Car at a standstill; bumper pitch (+10 deg at the first sample) unexplained; In Car right offset sign (+0.40) unchecked against the dash.
    - dynamic part of the original (lag, speed dependent distance and field of view, shake) not measured; chase lag is still our own (7.5 / 14 per s).
    - camera slots like the original (4 slots configured in the menu, defaults Heli + In Car; C cycles the non-None slots), replay / TV cameras (51 camera animation points per track, .ccm records: nfs3-re analysis/ccm-camera-contract.md), opponent view (mouse), rear view mirror, more views of our own.
    - In Car / Bumper hide the body; the dashboard (dash.qfs, DASHHUD) is NOT drawn yet: see the dashboard item.
-7. [ ] HUD (speed, rpm, gear, map, position, lap, timer), menus, loading screens; the launcher still starts the recompiled original, not lib4speed.
-8. [ ] Sound: nothing (engine/effects `*.bnk` BNKl banks need an own parser, music `*.mus` ffmpeg can decode most, `show*.mus` not, speech banks, movies `*.mad` ffmpeg works).
-9. [ ] Split screen, multiplayer, save games, career/tournament, options.
+7. HUD (speed, rpm, gear, map, position, lap, timer), menus, loading screens; the launcher still starts the recompiled original, not lib4speed.
+8. Sound: nothing (engine/effects `*.bnk` BNKl banks need an own parser, music `*.mus` ffmpeg can decode most, `show*.mus` not, speech banks, movies `*.mad` ffmpeg works).
+9. Split screen, multiplayer, save games, career/tournament, options.
 
 ## B. Rendering: missing or not like the original
-1. [ ] Dynamic fog regions of the HRZ file (colour/density interpolated by track slice, e.g. Hometown slices 150-300); the "effect on pixmap" value.
-2. [ ] Time of day / weather variants: `3trNNn.hrz` (night), `3trNNw.hrz` (weather), `3trNNnw.hrz`; sky.fsh CHRN/CHRW/CHNW (chrome maps), CLDN/CLWD (clouds: stars at night), SUNN/SUNW (moon, weather sun);
+1. Dynamic fog regions of the HRZ file (colour/density interpolated by track slice, e.g. Hometown slices 150-300); the "effect on pixmap" value.
+2. Time of day / weather variants: `3trNNn.hrz` (night), `3trNNw.hrz` (weather), `3trNNnw.hrz`; sky.fsh CHRN/CHRW/CHNW (chrome maps), CLDN/CLWD (clouds: stars at night), SUNN/SUNW (moon, weather sun);
    rain/snow particles, lightning. The tracks trk004-008 are variants of 0-3 (identical start positions).
-3. [ ] Night lighting: street lights (LIGHT entities: trk006 128, trk008 191, trk007 50) have no glow/halo; headlight cones on the road, lens brightening, brighter brake lights, lights on at night start.
-4. [ ] Horizon pixmap (HRZ "Has a pixmap", sky.fsh), per-track sun azimuth/elevation (Hometown azimuth fitted -107.4, elevation 32 is a guess), sun size (guess), earth gradient below the horizon.
-5. [ ] Animations: texture animations (flags, water, tunnel lights), animated objects (XOBJ keyframes: 0-5 per track, e.g. trk008 5), nothing animated at all except cars.
-6. [ ] LOD: the original switches car LODs by distance (it drew the MEDIUM LOD at ~6 units: 1092 vertices); we always draw "high". No track LOD, no frustum/occlusion culling (all blocks within
+3. Night lighting: street lights (LIGHT entities: trk006 128, trk008 191, trk007 50) have no glow/halo; headlight cones on the road, lens brightening, brighter brake lights, lights on at night start.
+4. Horizon pixmap (HRZ "Has a pixmap", sky.fsh), per-track sun azimuth/elevation (Hometown azimuth fitted -107.4, elevation 32 is a guess), sun size (guess), earth gradient below the horizon.
+5. Animations: texture animations (flags, water, tunnel lights), animated objects (XOBJ keyframes: 0-5 per track, e.g. trk008 5), nothing animated at all except cars.
+6. LOD: the original switches car LODs by distance (it drew the MEDIUM LOD at ~6 units: 1092 vertices); we always draw "high". No track LOD, no frustum/occlusion culling (all blocks within
    3000 units are drawn: 230k-500k vertices, 60 fps v-sync limited on the Intel UHD 620, no GPU timing yet).
-7. [ ] Chrome reflection: tint (177/199/218) is Hometown's for every track; the blend factor was calibrated by eye; the original's pass covers the body only (done: wheels/lamps excluded).
-8. [ ] Shadows: blob only; no tyre marks/smoke/sparks/skid marks; no windscreen effects.
-9. [ ] Track brightness: hills are ~24 % darker than the original (shade factor itself matches on the road), horizon of the original is paler, clouds slightly more contrasty/bluer.
-10. [ ] Filtering: no anisotropic filtering, no anti-aliasing; texture upscaling only for cars (Lanczos x2), tracks not.
-11. [ ] Backend: OpenGL 3.3 only (Vulkan postponed by the user), Linux only tested (Windows/macOS untested).
+7. Chrome reflection: tint (177/199/218) is Hometown's for every track; the blend factor was calibrated by eye; the original's pass covers the body only (done: wheels/lamps excluded).
+8. Shadows: blob only; no tyre marks/smoke/sparks/skid marks; no windscreen effects.
+9. Track brightness: hills are ~24 % darker than the original (shade factor itself matches on the road), horizon of the original is paler, clouds slightly more contrasty/bluer.
+10. Filtering: no anisotropic filtering, no anti-aliasing; texture upscaling only for cars (Lanczos x2), tracks not.
+11. Backend: OpenGL 3.3 only (Vulkan postponed by the user), Linux only tested (Windows/macOS untested).
 
 ## C. Data / loader gaps
-1. [ ] LibOpenNFS warnings: trk004 skips QFS blocks 157-162 ("width 28264" etc.), trk000 176-179 (width 0): no triangle uses a missing texture (checked: 0 vertices on the white fallback layer, no NaN),
+1. LibOpenNFS warnings: trk004 skips QFS blocks 157-162 ("width 28264" etc.), trk000 176-179 (width 0): no triangle uses a missing texture (checked: 0 vertices on the white fallback layer, no NaN),
    but whether anything should have been drawn with them is unknown.
-2. [ ] FCE: polygon flags 0x80 (cout, diab), 0x5 (diab) unknown; dummies other than HF*/TR* unused; part "tiny/small body" unused; damage parts not looked at.
-3. [ ] carp.txt: partly parsed (see A1). fedata missing for traffic cars (names/colours generated).
-4. [ ] Per-track data not read: speeds*.bin (AI speeds), tut*.bin, *.ccm, the `.can` camera files beyond the intro, SPEEDS, track `sound` entities (1-8 per track), COL extras.
-5. [ ] Extractors: BNK sound banks, MUS/MAD conversion script for NFS3, textures not exported yet (`fsh_tool.py export` works, run it when needed).
+2. FCE: polygon flags 0x80 (cout, diab), 0x5 (diab) unknown; dummies other than HF*/TR* unused; part "tiny/small body" unused; damage parts not looked at.
+3. carp.txt: partly parsed (see A1). fedata missing for traffic cars (names/colours generated).
+4. Per-track data not read: speeds*.bin (AI speeds), tut*.bin, *.ccm, the `.can` camera files beyond the intro, SPEEDS, track `sound` entities (1-8 per track), COL extras.
+5. Extractors: BNK sound banks, MUS/MAD conversion script for NFS3, textures not exported yet (`fsh_tool.py export` works, run it when needed).
 
 ## D. Visual issues to verify against the original (not known to be wrong)
 1. [?] knoc / traffic 0000 (rusty armoured truck): the chrome map smears a V pattern over the large flat rear panel; does the original reflect there at all? (per-vertex sphere UV now, like the original.)
@@ -55,8 +55,8 @@ Legend: [ ] open, [x] done, [?] unclear, needs a check against the original.
   black box in the Corvette's rear window (glass base texture, unflipped normal), pop-up lamps leaving slivers, wrong sun side, build without optimisation (18 fps).
 
 ## F. Infrastructure
-- [ ] No automated tests; reference comparison is manual (recipe in world-renderer-status.md: unattended run of nfs3hp + camera from the memory dump).
-- [ ] No settings file for the viewer (all via environment variables, ~50 L4S_* switches).
+- No automated tests; reference comparison is manual (recipe in world-renderer-status.md: unattended run of nfs3hp + camera from the memory dump).
+- No settings file for the viewer (all via environment variables, ~50 L4S_* switches).
 
 ## Dashboard (2026-12-06)
 - DONE: In Car / Low camera draw the car's dash.qfs (640x480 picture, transparent windscreen) as sprites (src/lib4speed/dashboard.*, Backend::setSprites), rev counter and speedometer needles (orange lines, angles measured from the dial scales: tach 234 deg + 24 deg per 1000 rpm, speedo 256.5 deg + 1.54 deg per mph, hubs (243.5, 363.5) / (294, 363.5)), steering wheel sprite turned by the steering input (90 deg at full lock, a guess). Widescreen: the picture's edge columns are stretched. Our bottom text panels are hidden in the cockpit.

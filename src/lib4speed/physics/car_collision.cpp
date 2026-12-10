@@ -8,8 +8,8 @@ namespace lib4speed::physics {
 namespace {
 
 struct Frames {
-    float ab[3][3];   // [i][j] = (a.axis i . b.axis j) * b.half j : the corners of b in the frame of a
-    float ba[3][3];   // [i][j] = (a.axis i . b.axis j) * a.half i : the corners of a in the frame of b
+    float ab[3][3];   // [i][j] = (a.axis i . b.axis j) * b.half j: the corners of b in the frame of a
+    float ba[3][3];   // [i][j] = (a.axis i . b.axis j) * a.half i: the corners of a in the frame of b
     float da[3], db[3];   // b.pos - a.pos in the frames of a and b
     float local[3];       // the last point tested
 };

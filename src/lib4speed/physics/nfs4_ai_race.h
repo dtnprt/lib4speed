@@ -30,7 +30,7 @@ public:
        gives it a spawn point spread over the track, the police task brings it on the road and chases speeders */
     void addCar(Nfs3Vehicle* vehicle, const CarSpec& spec, bool computer, int driver, int trafficModel = 0, bool police = false);
     struct TrafficModel { int id; std::string folder; };   // the folder under DATA/CARS/TRAFFIC
-    /* the original's pick : the track's list of nfs4.exe, the least used entries from the shuffle table at
+    /* the original's pick: the track's list of nfs4.exe, the least used entries from the shuffle table at
        raceSeed + slot; empty when nfs4.exe is not found */
     static std::vector<TrafficModel> trafficModels(const std::string& trackFolder, int32_t raceSeed, int firstSlot, int count);
     void setConditions(bool night, bool weather);   // before addCar: the parked time of traffic grows
@@ -65,7 +65,7 @@ private:
     void trackPosition(Car& c);    // for one car
     void rankCars();
     void forceStep(size_t slot);
-    void resetCar(Car& c, int ahead);   // car_user_reset : ahead slices on, on a free lane, standing
+    void resetCar(Car& c, int ahead);   // car_user_reset: ahead slices on, on a free lane, standing
     bool loadExeTables(const std::string& exePath);
     void policeSetUp();            // the race set-up's police part: (car events),
     void initGlobals();            // tuning, lane widths, speed scale, side rule, max planned speed

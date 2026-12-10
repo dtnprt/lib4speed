@@ -91,7 +91,7 @@ public:
     AirModel airModel() const { return m_airModel; }
     /* strongest impact speed since the last call (for sound/camera effects), resets */
     float takeImpact() { const float i = m_impact; m_impact = 0.f; return i; }
-    /* the tyre sound of an axle (0 front: channel 8, 1 rear: channel 10) after : the sound of the surface
+    /* the tyre sound of an axle (0 front: channel 8, 1 rear: channel 10) after: the sound of the surface
        (car+0x990.., 0 = silent) and the strength 0..10 */
     struct TyreSound { int sound = 0; float strength = 0.f; };
     TyreSound tyreSound(int axle) const { return m_tyreSound[axle & 1]; }

@@ -1,5 +1,5 @@
 /* lib4speed physics: one 32 Hz tick of an NFS III car (the force step), assembled from the physics modules.
- * Clean port and its helpers : wheel slip velocities from the body motion, the drive and brake forces per wheel,
+ * Clean port and its helpers: wheel slip velocities from the body motion, the drive and brake forces per wheel,
  * the tyre forces, the body acceleration and angular acceleration, the damping aids. The ground is an input of the tick (per wheel surface grip, ground contact), not part of it.
  * Checked against the original by orig/compare_tick.cpp. */
 #pragma once
@@ -33,11 +33,11 @@ struct CarParams {
     bool nfs4WheelGrip = false;     // NFS4 speed dependent wheel grip: stiffness * (1 - damage / 2), arcade factor on all wheels, rear (v*k)*1.5 (1.75 with the air brake out)
     float bodyDamage = 0;           // NFS4 car+0x578 (grows in crashes)
     float understeer = 1;           // NFS4 perf+0x200 (carp.txt 80): front lateral tyre force * u, rear / u
-    bool keepRearSlideOverRev = false;   // NFS4 tyre force : rear slide kept while over-revving unless the force > 10
+    bool keepRearSlideOverRev = false;   // NFS4 tyre force: rear slide kept while over-revving unless the force > 10
     bool nfs4Friction = false;      // NFS4 friction circle with per car tables (see TyreCar)
     std::array<float, 3> gripLoss{};    // NFS4 car+0x538
     float slideCapValue = 0;        // NFS4 car+0x544
-    bool exactPlanarSpeed = false;  // NFS4 : sqrt(vz^2 + vx^2); NFS3: the approximation hypotApprox
+    bool exactPlanarSpeed = false;  // NFS4: sqrt(vz^2 + vx^2); NFS3: the approximation hypotApprox
     bool airBrake = false;          // NFS4: air brake out: car type perf+0x254 == 1 and the brake pedal car+0x54c > 0.15
     float driverGrip = 1;           // driver+0x58
     float driverSkill = 1;          // driver+0x54
@@ -76,7 +76,7 @@ struct CarState {
     int slideEvents = 0;                              // car+0x59c
     int clutchCounter = 0;                            // car+0x514
     int carState = 0;                                 // car+0x2e4
-    float gravityLocal[3] = {0, 0, 0};                // global : gravity in the car frame
+    float gravityLocal[3] = {0, 0, 0};                // global: gravity in the car frame
     // controls, gears and engine
     PedalGearState pedalGear;
     EngineState engine;

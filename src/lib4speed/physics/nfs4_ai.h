@@ -86,7 +86,7 @@ struct Nfs4AiWorld
     const int32_t* driverStyles = nullptr;   // per driver: style value, stride 8 ints
     int styleMin = 0, styleMax = 0;   // the style values are clamped to this range
     // the brain (the driver tasks that pick lane, target and speed)
-    uint8_t* brain = nullptr;         // the brain's scratch (NFS4 : lane votes, neighbours; offsets as there)
+    uint8_t* brain = nullptr;         // the brain's scratch (NFS4: lane votes, neighbours; offsets as there)
     const uint32_t* humanCars = nullptr;   // the human players' car records
     int humanCount = 0;
     bool nearRangeA = false, nearRangeB = false;
@@ -104,7 +104,7 @@ struct Nfs4AiWorld
     uint32_t leader = 0;                   // the race leader's record
     bool ranking = false;
     int carsInRace = 0;
-    const float* catchUp = nullptr;        // the catch up row of the difficulty : ahead factor, slices, behind ...
+    const float* catchUp = nullptr;        // the catch up row of the difficulty: ahead factor, slices, behind ...
     int laps = 0;                          // above 1: the catch up factor is capped at 0.05
     int raceFlags = 0;                     // bit 0x10: no speed factors
     const float* surfaceSpeed = nullptr;   // [grip index][surface] speed factor
@@ -160,7 +160,7 @@ struct Nfs4AiWorld
     const uint32_t* helis = nullptr;       // the helicopter objects, count heliCount
     const uint32_t* humanSlotCars = nullptr;   // the list counted by humanSlots
     int32_t policeModel16 = -1;            // the model id of the game's car 0x16 ((0x16)): police of it get no car+0x6c5 bit 1
-    uint32_t roadblocks = 0;               // 4 roadblock records of 0x210 : +0 state, +4 slice, +8 cars, +0xc car list, +0x200 objects
+    uint32_t roadblocks = 0;               // 4 roadblock records of 0x210: +0 state, +4 slice, +8 cars, +0xc car list, +0x200 objects
     /* the roadblock objects: flares in the slot (+0x2c + 0x9c * i: +4 end tick, +8 3x3 axes, +0x2c position) and barriers
        from this pool (Hot Pursuit: 6 records, +4 in use, +8 slice, +0xc offset across, +0x10 reversed). Without a pool: hostCall */
     const uint32_t* propPool = nullptr;
@@ -168,7 +168,7 @@ struct Nfs4AiWorld
     int32_t* policeScratch = nullptr;      // 5 dwords: target moving, target same way, slice distance, lane side, ahead xor way
     const uint32_t* radioEventBits = nullptr;   // per radio event the bit it keeps in a car's car+0x5ac
     const uint8_t* policeData = nullptr;   // spawn points 8 x 20 bytes, +0x140 per police a bit mask of the racers it radioed about
-    const uint32_t* sliceInfo = nullptr;   // a dword per slice : +0 u16, +1 bit 2 no turning, +2 / +3 section bytes
+    const uint32_t* sliceInfo = nullptr;   // a dword per slice: +0 u16, +1 bit 2 no turning, +2 / +3 section bytes
     uint32_t viewCar = 0;                  // the car the sound follows
     /* a function of the original the host provides (eax, edx, ebx as its register arguments; guest addresses for records):
         police radio (car, event, other car), sound (id), clear police spot (index),
@@ -234,7 +234,7 @@ int nfs4HeadingDifference(int a, int b);                                       /
 float nfs4Distance(const float* a, const float* b);                            // |a - b|
 bool nfs4AiHumanNear(const Nfs4AiWorld& w, Nfs4Rec car, Nfs4Rec human);       // within 150 m (shrunk by race options)
 void nfs4AiMarkHumanNear(const Nfs4AiWorld& w, Nfs4Rec car);                  // car+0x69c bit 0: a human is near
-bool nfs4AiHumanTask(const Nfs4AiWorld& w, Nfs4Rec car);                       // the human car's task : states 1 racing, 5 pulled over, 6 stopped (bust); false = 2..4
+bool nfs4AiHumanTask(const Nfs4AiWorld& w, Nfs4Rec car);                       // the human car's task: states 1 racing, 5 pulled over, 6 stopped (bust); false = 2..4
 void nfs4AiTurnedAround(Nfs4Rec car, bool reverse);                            // clears car+0x5a9 bit 0x10 once turned 70..105 degrees
 void nfs4AiPullOverStop(Nfs4Rec car);                                          // pulling over: desired speed 0
 void nfs4AiClearLaneVotes(const Nfs4AiWorld& w);

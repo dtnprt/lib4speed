@@ -52,7 +52,7 @@ struct TyreCar {
     // NFS4
     float understeer = 1.f;     // NFS4 perf+0x200 (carp.txt 80 "understeer gradient"): front lateral force * u, rear / u (1: NFS3)
     bool keepRearSlideOverRev = false;   // NFS4: while over-revving the rear slide is only stored when the tyre force exceeds 10
-    bool nfs4Friction = false;  // NFS4 friction circle : per car grip loss table and slide cap, exact force magnitude, clutch slide without * 4
+    bool nfs4Friction = false;  // NFS4 friction circle: per car grip loss table and slide cap, exact force magnitude, clutch slide without * 4
     std::array<float, 3> gripLoss{};    // NFS4 car+0x538: grip loss per surface (replaces tyreGrip)
     float slideCapValue = 0.f;          // NFS4 car+0x544 (replaces slideCap)
 };
@@ -64,7 +64,7 @@ float tyreGrip(const TyreCar& car);          // grip loss factor by surface and 
 int slideCap(const TyreCar& car);
 float gripCurve(float x);
 float clutchGripFactor(const TyreCar& car);
-/* NFS4 car setup : the per car grip loss per surface and the slide cap from the driver value
+/* NFS4 car setup: the per car grip loss per surface and the slide cap from the driver value
    (driver grip; 1.0 in split screen and game modes 1/2): the arcade tyre grip formulas of NFS3 always, the cap not truncated */
 void nfs4TyreTables(const TyreCar& car, std::array<float, 3>& gripLoss, float& slideCapValue);
 

@@ -31,7 +31,7 @@ struct SoundParams {
     float sirenDist2 = -1.f;
     float sirenPan = 0.f;
     int sirenBend = 64;
-    /* NFS4 engine tables : the idle rpm (perf+0x174), an in-car view (1 or 2), the listener's distance in
+    /* NFS4 engine tables: the idle rpm (perf+0x174), an in-car view (1 or 2), the listener's distance in
        metres and where it is (the cosine to the car's rear: 1 straight behind, -1 in front), the car's own level (table, 70
        for most cars) */
     float idleRpm = 900.f;
@@ -39,6 +39,14 @@ struct SoundParams {
     float listenerDist = 0.f;
     float listenerBehind = 0.f;
     int carLevel = 70;
+    /* NFS4: the other cars' engines: per car the squared distance in metres to the listener (the player's car),
+       its side (-1 left .. 1 right), the Doppler factor of (16.16: 220 / (220 + receding speed)), rpm, redline (perf+0x178),
+       speed in m/s, the bank of loadOpponentBank (-1: none) and whether it is a police car (car+0x1f8 bit 0x10) */
+    struct OtherCar { int id = -1, bank = -1; float dist2 = 0.f, pan = 0.f; int doppler = 65536; float rpm = 0.f, redline = 6000.f, speed = 0.f; bool police = false; };
+    static constexpr int kOtherCars = 16;
+    OtherCar others[kOtherCars];
+    int otherCount = 0;
+    int startIn = 0;            // ticks until the green light (> 0: the countdown, the opponents rev on the grid)
 };
 
 class SoundEngine {
@@ -51,6 +59,9 @@ public:
     /* NFS4: the engine of a car folder (DATA/CARS/<NAME>/CAR.VIV: careng.bnk with the tables careng.ctb, off the throttle, and
        careng.ltb, on it); false = not there */
     bool loadNfs4Car(const std::string& carDir);
+    /* NFS4: ocareng.bnk of a car folder (CAR.VIV), the sound of that car as an opponent; the index for SoundParams::OtherCar::bank,
+       -1 = not there. A folder is loaded once. */
+    int loadOpponentBank(const std::string& carDir);
     /* NFS4: the siren bank (DATA/AUDIO/SFX/SIREN.BNK; samples 0 wail and 1 yelp) */
     bool loadSiren(const std::string& bankPath);
     void setMuted(bool m) { m_muted = m; }
@@ -69,7 +80,7 @@ private:
     std::atomic<float> m_impactPending{0.f};
     std::atomic<int> m_cyl{8};
     std::atomic<bool> m_air{false};
-    // the sampled engine : written at 64 Hz by set, read by the audio thread
+    // the sampled engine: written at 64 Hz by set, read by the audio thread
     std::shared_ptr<SoundBank> m_bank;
     std::atomic<int> m_bend{64}, m_volOn{0}, m_volOff{0};
     int m_smoothPedal = 0;      // ]
@@ -96,7 +107,22 @@ private:
     int m_tyreStarted[2] = {-1, -1};   // main thread: the sample of the channel (])
     struct TyreVoice { int sample = -1; double pos = 0.0; };
     TyreVoice m_tyreVoice[2];
-    // the siren : wail (sample 0) for 240..359 ticks, yelp (sample 1) for 120..179, alternating while it sounds
+    // the other cars' engines (picks the 4 nearest within 75 m; per slot): the bank (ocareng.bnk) and sample, pitch
+    // bend, volume and side per slot; on the grid the first three slots rev by themselves (record + slot * 28)
+    std::vector<std::shared_ptr<SoundBank>> m_oppBanks;
+    std::vector<std::string> m_oppBankDirs;
+    struct OppSlot { int car = -1; int rpm = 0, delta = 0, low = 0, high = 0, wait = 0, count = 0, revUntil = 0; };
+    static constexpr int kOppSlots = 4;
+    OppSlot m_oppSlot[kOppSlots];
+    int m_oppClock = 0, m_oppStartAt = -1;
+    uint32_t m_oppRng = 0x1234567u;
+    std::atomic<int> m_oppBank[kOppSlots] = {-1, -1, -1, -1}, m_oppSample[kOppSlots] = {-1, -1, -1, -1}, m_oppBend[kOppSlots] = {64, 64, 64, 64}, m_oppVol[kOppSlots] = {};
+    std::atomic<float> m_oppPan[kOppSlots] = {};
+    struct OppVoice { int bank = -1, sample = -1; double pos = 0.0; };
+    OppVoice m_oppVoice[kOppSlots];
+    void tickOpponents(const SoundParams& p);
+    int oppRand() { m_oppRng = m_oppRng * 1103515245u + 12345u; return int((m_oppRng >> 16) & 0x7fff); }
+    // the siren: wail (sample 0) for 240..359 ticks, yelp (sample 1) for 120..179, alternating while it sounds
     std::shared_ptr<SoundBank> m_siren;
     std::atomic<int> m_sirenSample{-1}, m_sirenVol{0}, m_sirenBend{64};
     std::atomic<float> m_sirenPan{0.f};

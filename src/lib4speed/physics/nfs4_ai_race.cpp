@@ -170,7 +170,7 @@ bool Nfs4AiRace::init(const std::string& trackFolder, bool reverse, int skill, s
     w.trackId = trackNumber(folder.filename().string());
     w.reverse = reverse;
     w.reverseRaw = reverse ? 1 : 0;
-    // the racing line : planned speeds (byte per 2 slices), lanes (byte per slice, high nibble), floats (recomputed below)
+    // the racing line: planned speeds (byte per 2 slices), lanes (byte per slice, high nibble), floats (recomputed below)
     const std::filesystem::path spd = findFile(folder, reverse ? "SPDRA.BIN" : "SPDFA.BIN");
     const size_t half = size_t(count + 1) / 2, need = half + 5 * size_t(count);
     if (!spd.empty() && readFile(spd, m_speedFile) && m_speedFile.size() >= need)
@@ -255,7 +255,7 @@ bool Nfs4AiRace::init(const std::string& trackFolder, bool reverse, int skill, s
     w.catchUp = m_catchUp.data() + 4 * 3;   // difficulty row 3 (of a single race)
     w.surfaceSpeed = m_surfaceSpeed.data();
     w.surfaceGrip = m_surfaceGrip.data();
-    {   // the slice info : sections from nfs4.exe: the narrow classes for track ids 10..12, 14..16, 18
+    {   // the slice info: sections from nfs4.exe: the narrow classes for track ids 10..12, 14..16, 18
         const int t = w.trackId;
         const bool wide = !(t == 10 || t == 11 || t == 12 || t == 14 || t == 15 || t == 16 || t == 18);
         m_sliceInfo.assign(size_t(count), 0);
@@ -532,7 +532,7 @@ void Nfs4AiRace::rankCars()
         Nfs4Rec r = rec(c.rec);
         r.i(0xf4) = progress;
         if (c.lap >= m_laps && r.i(0x2ac) != 3 && r.i(0x2ac) != 4)
-        {   // finished : race state 3, the tick, car+0x46f; the brain goes to state 4 (roll out, stop)
+        {   // finished: race state 3, the tick, car+0x46f; the brain goes to state 4 (roll out, stop)
             r.i(0x2ac) = 3;
             r.i(0x220) = m_tick;
             r.b(0x46f) = 1;
@@ -626,7 +626,7 @@ void Nfs4AiRace::tick()
 }
 
 void Nfs4AiRace::resetCar(Car& c, int ahead)
-{   /* car_user_reset : the slice ahead slices on in the race direction; put the car on a lane of it that is
+{   /* car_user_reset: the slice ahead slices on in the race direction; put the car on a lane of it that is
        free; standing. Here: the lane middles of the slice by their distance from the car's lateral position, the first with no other
        car within 8 m (not the original's search order) */
     Nfs4Rec r = rec(c.rec);

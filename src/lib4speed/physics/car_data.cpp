@@ -95,7 +95,7 @@ bool buildCarParams(const CarSpec& spec, const CarDataOptions& opt, CarParams& o
     p.yawFactor = float(one(spec, 34, 6));
     p.absOn = one(spec, 17, 1) != 0;
     p.massA = float(mass);
-    // inverse yaw inertia car+0x100 from the body box of the model : 1 / (m K (halfWidth^2 + halfLength^2)); K is the double 0.0833333, not 1/12
+    // inverse yaw inertia car+0x100 from the body box of the model: 1 / (m K (halfWidth^2 + halfLength^2)); K is the double 0.0833333, not 1/12
     {
         const float mk = float(double(float(mass)) * 0.0833333), w = float(spec.halfSize[0]), l = float(spec.halfSize[2]);
         p.massB = 1.f / (mk * (w * w + l * l));

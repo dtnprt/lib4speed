@@ -224,7 +224,7 @@ void Nfs3Vehicle::lockstep(const std::string& dumpFile, int from, int to)
     while (readTick(f, b))
     {
         apply(b, next.get());
-        // a reset calls a second time within the tick : that record is not a tick of its own
+        // a reset calls a second time within the tick: that record is not a tick of its own
         bool nested = false;
         while (mn.i32(0x7d3684) == m.i32(0x7d3684) && readTick(f, b)) { apply(b, next.get()); nested = true; }
         if (a.n >= from && a.n < to)

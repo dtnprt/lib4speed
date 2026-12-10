@@ -439,7 +439,7 @@ int main(int argc, char* argv[])
             }
         }
         else if (traffic && opponents > 0 && opponents < 7 && !SDL_getenv("L4S_STANDIN") && trackNo >= 0 && trackNo < 11)
-        {   // the traffic cars of the track's list : the least used ones from a start of the shuffle table
+        {   // the traffic cars of the track's list: the least used ones from a start of the shuffle table
             const std::vector<uint8_t>& list = physics::originalData().trafficModels[trackNo];
             const int want = 7 - opponents;
             const std::vector<int> picks = physics::pickLeastUsed(raceSeed, 1 + opponents, want, int(list.size()));
@@ -563,6 +563,9 @@ int main(int argc, char* argv[])
     Ground ground;
     TrackQuads trackQuads;
     std::vector<std::unique_ptr<Nfs3Vehicle>> opps;   // the opponents' physics (scene.cars[1 + i])
+    std::vector<int> oppSoundBank;       // per opponent: SoundEngine::loadOpponentBank (-1: none)
+    std::vector<float> oppRedline;
+    std::vector<bool> oppPolice;
     physics::AiWorld aiWorld;            // the ported AI of the original drives the opponents (L4S_STANDIN=1: the old stand-in autopilot)
     bool useAi = false;
     constexpr float kNfs4Countdown = 3.f;   // s before the start (NFS4 races)
@@ -697,13 +700,17 @@ int main(int argc, char* argv[])
                 }
                 opps.push_back(std::move(ov));
                 oppWheelSpin.push_back(0.f);
+                // NFS4: the car's engine as an opponent (ocareng.bnk), its redline for the pitch and whether it is a police car
+                oppSoundBank.push_back(nfs4 && (sound.active() || SDL_getenv("L4S_SOUND_DUMP")) ? sound.loadOpponentBank(scene.cars[i].sourceDir) : -1);
+                oppRedline.push_back(float(os.redlineRpm));
+                oppPolice.push_back(int(i) >= int(scene.cars.size()) - policeCars);
                 const CarInstance& oc = scene.cars[i];
                 if (!oc.paints.empty()) { backend->setPaint(oc.bodyModel, oc.paints[i % oc.paints.size()].data()); for (int w = 0; w < oc.wheels; ++w) backend->setPaint(oc.wheelModel[w], oc.paints[i % oc.paints.size()].data()); }
                 for (uint32_t r : oc.headGlowRanges) backend->setRangeEnabled(r, false);
                 for (uint32_t r : oc.tailGlowRanges) backend->setRangeEnabled(r, false);
                 for (const auto& lamp : oc.sirenLamps) backend->setRangeEnabled(lamp.range, false);
             }
-            if (useAi) aiWorld.placeOnGrid();   // the start grid of the original : every third slice, alternating columns
+            if (useAi) aiWorld.placeOnGrid();   // the start grid of the original: every third slice, alternating columns
             if (useNfs4Ai) nfs4Ai.placeOnGrid();
             driveMode = true;
             camDir = road.point(0).forward;
@@ -963,6 +970,24 @@ int main(int argc, char* argv[])
                             const float recede = glm::dot(dir, opps[i - 1]->velocity()) - glm::dot(dir, vehicle.velocity());
                             const int factor = int(220.f / (220.f + recede) * 65536.f);
                             sp.sirenBend = (factor * 64) >> 16;
+                        }
+                    }
+                    if (useNfs4Ai)
+                    {   // the other cars' engines: distance, side and Doppler from the player's car
+                        const glm::vec3 right = -glm::normalize(glm::vec3(placement[0]));
+                        sp.startIn = virtualTime < kNfs4Countdown ? int(std::ceil((kNfs4Countdown - virtualTime) * 64.f)) : 0;
+                        for (size_t i = 0; i < opps.size() && sp.otherCount < SoundParams::kOtherCars; ++i)
+                        {
+                            if (!opps[i] || i >= oppSoundBank.size() || oppSoundBank[i] < 0) continue;
+                            SoundParams::OtherCar& oc = sp.others[sp.otherCount++];
+                            const glm::vec3 d = opps[i]->position() - vehicle.position();
+                            const float len = std::sqrt(std::max(glm::dot(d, d), 1e-4f));
+                            const glm::vec3 dir = d / len;
+                            const float recede = glm::dot(dir, opps[i]->velocity()) - glm::dot(dir, vehicle.velocity());
+                            oc.id = int(i); oc.bank = oppSoundBank[i];
+                            oc.dist2 = len * len; oc.pan = glm::dot(d, right) / len;
+                            oc.doppler = int(220.f / std::max(1.f, 220.f + recede) * 65536.f);
+                            oc.rpm = opps[i]->rpm(); oc.redline = oppRedline[i]; oc.speed = opps[i]->speed(); oc.police = oppPolice[i];
                         }
                     }
                     sound.set(sp, dt);

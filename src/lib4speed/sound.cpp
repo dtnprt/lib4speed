@@ -188,6 +188,147 @@ void SoundEngine::tickNfs4(const SoundParams& p, int bend, int throttle)
     }
 }
 
+int SoundEngine::loadOpponentBank(const std::string& carDir)
+{
+    for (size_t i = 0; i < m_oppBankDirs.size(); ++i)
+        if (m_oppBankDirs[i] == carDir) return m_oppBanks[i] ? int(i) : -1;
+    auto bank = std::make_shared<SoundBank>();
+    // the opponents' bank is ocareng.bnk of the car folder (careng.bnk is the player's, scareng.bnk the split screen one)
+    if (!bank->load(readFromViv(carDir + "/CAR.VIV", "ocareng.bnk")) || bank->sounds.empty() || bank->sounds[0].zones.empty()) bank.reset();
+    if (m_stream) SDL_LockAudioStream(m_stream);
+    m_oppBankDirs.push_back(carDir);
+    m_oppBanks.push_back(bank);
+    if (m_stream) SDL_UnlockAudioStream(m_stream);
+    return bank ? int(m_oppBanks.size()) - 1 : -1;
+}
+
+/* one tick of the other cars' engines. The 4 nearest cars within 75 m get a slot (rec+0xc); per slot the pitch:
+   - police (car+0x1f8 bit 0x10): a fixed 0x4a, sample 1 (the pursuit models 0x38..0x40 play 0x4a of the effects bank instead);
+   - on the grid (start > now) the slots 0..2 rev by themselves;
+   - else rpm * 127 / (redline + 2000) - 10, 0..127 (a flat 64 - 10 until 3 s before the start).
+   The volume: sample 0 (ocareng.bnk) (bend + 40) * near >> 7 with near = (75^2 - d^2) * 127 / 75^2; sample 1 (police)
+   only within 75 / 4 m, scaled by the speed (up to 40 m/s). The pitch is bend * the Doppler factor >> 16. The level
+   (opponent level + 10) * the effects volume * v >> 14 for ocareng.bnk (the opponent level [car]: 70 for
+   most cars), 95 * the effects volume * v >> 14 for the other banks. */
+void SoundEngine::tickOpponents(const SoundParams& p)
+{
+    ++m_oppClock;
+    if (p.startIn > 0 && m_oppStartAt <= m_oppClock)
+    {   // a new start: the grid records begin again (rpm 0)
+        m_oppStartAt = m_oppClock + p.startIn;
+        for (OppSlot& sl : m_oppSlot) { sl.rpm = 0; sl.car = -1; }
+    }
+    constexpr int range = 0x15f9;   // 75 m squared (100 m squared when the flag is set)
+    const int n = std::min(std::max(p.otherCount, 0), SoundParams::kOtherCars);
+    int order[SoundParams::kOtherCars], cnt = 0;
+    for (int i = 0; i < n; ++i)
+        if (p.others[i].id >= 0 && p.others[i].dist2 < float(range)) order[cnt++] = i;
+    std::sort(order, order + cnt, [&p](int a, int b) { return p.others[a].dist2 < p.others[b].dist2; });
+    cnt = std::min(cnt, kOppSlots);
+    // the slots keep their cars while they stay among the nearest; new ones take the free slots
+    for (OppSlot& sl : m_oppSlot)
+    {
+        bool keep = false;
+        for (int k = 0; k < cnt; ++k) keep |= p.others[order[k]].id == sl.car;
+        if (!keep) sl.car = -1;
+    }
+    for (int k = 0; k < cnt; ++k)
+    {
+        const int id = p.others[order[k]].id;
+        bool has = false;
+        for (const OppSlot& sl : m_oppSlot) has |= sl.car == id;
+        for (int s = 0; !has && s < kOppSlots; ++s)
+            if (m_oppSlot[s].car < 0) { m_oppSlot[s].car = id; has = true; }
+    }
+    const bool grid = m_oppStartAt > m_oppClock;
+    for (int s = 0; s < kOppSlots; ++s)
+    {
+        OppSlot& sl = m_oppSlot[s];
+        const SoundParams::OtherCar* c = nullptr;
+        for (int i = 0; i < n && sl.car >= 0; ++i) if (p.others[i].id == sl.car) c = &p.others[i];
+        if (!c || c->bank < 0) { m_oppSample[s] = -1; continue; }
+        const int redline = std::max(1000, int(c->redline)), scale = redline + 2000;
+        int bend;
+        if (c->police) bend = 0x4a;
+        else if (grid && s < 3)
+        {   // blips between a low and a high rpm, a pause after one or two, all fall back to idle 1..3 s before the start
+            if (sl.rpm == 0)
+            {
+                sl.rpm = 1000;
+                sl.low = oppRand() % 2000 + 3000;
+                sl.high = oppRand() % 3000 + redline - 2000;
+                if (sl.low > sl.high) sl.low = sl.high - 1000;
+                sl.delta = -100;
+                sl.wait = ((oppRand() & 7) + 4) * s + 6;
+                sl.count = 0;
+                sl.revUntil = m_oppStartAt - 0xc0 + oppRand() % 0x7c;
+                bend = (sl.rpm + sl.delta) * 127 / scale;
+            }
+            else
+            {
+                const int r = sl.rpm + sl.delta;
+                if (sl.wait != 0)
+                {
+                    sl.delta = -100;
+                    if (r < 1000) sl.delta = 0;
+                    --sl.wait;
+                }
+                else if (sl.revUntil < m_oppClock)
+                {   // settle at idle
+                    if (r > sl.high && sl.delta > 0) sl.delta = -100;
+                    if (r < 1000 && sl.delta <= 0) sl.delta = 0;
+                }
+                else if (r > sl.high && sl.delta > 0)
+                {   // the top of a blip: down again, a new top, after one or two blips a pause of 24..43 ticks
+                    sl.delta = -100;
+                    ++sl.count;
+                    sl.high = oppRand() % 3000 + redline - 2000;
+                    if (sl.low > sl.high) sl.low = sl.high - 1000;
+                    if ((oppRand() & 1) + 1 < sl.count) { sl.wait = oppRand() % 20 + 24; sl.count = 0; }
+                }
+                else if (r < sl.low && sl.delta <= 0) sl.delta = oppRand() % 300 + 200;
+                bend = r * 127 / scale;
+                sl.rpm = r;
+            }
+        }
+        else
+        {
+            bend = m_oppStartAt - 0xc0 > m_oppClock ? 0x40 : int(std::max(0.f, c->rpm)) * 127 / scale;
+            bend = std::min(std::max(bend - 10, 0), 127);
+        }
+
+        const int d2 = int(c->dist2);
+        int v;
+        if (c->police)
+        {
+            const int r16 = range >> 4;
+            v = d2 < r16 ? (r16 - d2) * 127 / r16 : 0;
+            v = v * std::min(int(std::fabs(c->speed)), 40) / 40;
+        }
+        else
+        {
+            const int nearV = d2 < range ? (range - d2) * 127 / range : 0;
+            v = (bend + 0x28) * nearV >> 7;
+        }
+        v = std::min(std::max(v, 0), 127);
+        if (v == 0) { m_oppSample[s] = -1; continue; }
+        constexpr int fxVolume = 127, oppLevel = 70;   // (the options), [car]
+        m_oppVol[s] = (c->police ? 95 : oppLevel + 10) * fxVolume * v >> 14;
+        m_oppBend[s] = std::min(std::max(int((int64_t(bend) * c->doppler) >> 16), 0), 127);
+        m_oppPan[s] = std::min(std::max(c->pan, -1.f), 1.f);
+        m_oppBank[s] = c->bank;
+        m_oppSample[s] = c->police ? 1 : 0;
+    }
+    static const bool trace = SDL_getenv("L4S_OPP_SOUND_TRACE") != nullptr;   // L4S_OPP_SOUND_TRACE=1: the other cars' engine slots per tick
+    if (trace)
+    {
+        std::printf("OPPSND tick %d grid %d", m_oppClock, int(grid));
+        for (int s = 0; s < kOppSlots; ++s)
+            std::printf(" | s%d car %d smp %d bend %d vol %d pan %.2f rpm %d", s, m_oppSlot[s].car, m_oppSample[s].load(), m_oppBend[s].load(), m_oppVol[s].load(), double(m_oppPan[s].load()), m_oppSlot[s].rpm);
+        std::printf("\n");
+    }
+}
+
 bool SoundEngine::loadSiren(const std::string& bankPath)
 {
     std::ifstream f(bankPath, std::ios::binary);
@@ -224,6 +365,7 @@ void SoundEngine::set(const SoundParams& p, float dt)
         else m_smoothPedal += (pedal - m_smoothPedal) / 8;
         const int t = std::min(m_smoothPedal, 255) >> 1;
         if (m_n4Bank) tickNfs4(p, bend, t);
+        if (!m_oppBanks.empty()) tickOpponents(p);
         const uint8_t* fade = physics::originalData().engineFade;
         const int v = std::min(std::max((bend + 0x28) * 127 >> 7, 0), 127);   // louder with the rpm (x the distance attenuation: 127 for the own car)
         const int on = fade[t] * v >> 7, off = fade[128 - t] * v >> 7;
@@ -254,7 +396,7 @@ void SoundEngine::set(const SoundParams& p, float dt)
             m_tyreBend[a] = bend;
             m_tyreVol[a] = vol * sfxVolume * 63 >> 14;   // channels 8..11: SNDvol(x * * 63 >> 14)
         }
-        // the siren (->): audible within 75 m, the volume falls with the squared distance
+        // the siren: audible within 75 m, the volume falls with the squared distance
         if (!m_siren || p.sirenDist2 < 0.f)
         {   // the voice stops
             m_sirenPhase = -1; m_sirenSample = -1;
@@ -462,6 +604,39 @@ void SoundEngine::render(float* out, int frames)
                 tv.pos += step;
             }
         }
+    for (int s = 0; s < kOppSlots; ++s)
+    {   // the other cars' engines: a sample of their ocareng.bnk each, looped, panned
+        OppVoice& ov = m_oppVoice[s];
+        const int bank = m_oppBank[s].load(), sample = m_oppSample[s].load();
+        if (bank != ov.bank || sample != ov.sample) { ov.bank = bank; ov.sample = sample; ov.pos = 0.0; }
+        if (bank < 0 || size_t(bank) >= m_oppBanks.size() || !m_oppBanks[size_t(bank)] || sample < 0) continue;
+        const SoundBank& b = *m_oppBanks[size_t(bank)];
+        if (size_t(sample) >= b.sounds.size() || b.sounds[size_t(sample)].zones.empty()) continue;
+        const SoundZone& z = b.sounds[size_t(sample)].zones[0];
+        const int cents = z.baseCents + (m_oppBend[s].load() - 64) * z.bendRangeCents / 64;
+        const double step = std::exp2(double(cents) / 1200.0) * double(z.rate) / double(kRate);
+        const float gain = float(m_oppVol[s].load()) / 127.f * float(z.volume) / 127.f * master * 0.5f;
+        const float pan = m_oppPan[s].load();
+        const float side[2] = {std::sqrt(0.5f * (1.f - pan)), std::sqrt(0.5f * (1.f + pan))};
+        const int frames0 = int(z.pcm.size()) / z.channels;
+        const int loopEnd = z.loopEnd >= 0 ? std::min(z.loopEnd, frames0 - 1) : frames0 - 1;
+        for (int i = 0; i < frames; ++i)
+        {
+            if (ov.pos > double(loopEnd))
+            {
+                if (z.loopStart < 0) break;
+                ov.pos -= double(loopEnd + 1 - z.loopStart);
+            }
+            const int k = int(ov.pos);
+            const float f = float(ov.pos - k);
+            const int k1 = k + 1 > loopEnd ? (z.loopStart >= 0 ? z.loopStart : k) : k + 1;
+            const float x0 = z.pcm[size_t(k * z.channels)], x1 = z.pcm[size_t(k1 * z.channels)];
+            const float x = (x0 + (x1 - x0) * f) * (1.f / 32768.f) * gain;
+            out[2 * i] += x * side[0] * 1.41421356f;
+            out[2 * i + 1] += x * side[1] * 1.41421356f;
+            ov.pos += step;
+        }
+    }
     if (m_siren)
     {   // the siren voice: sample 0 or 1 of the siren bank, looped, panned
         TyreVoice& sv = m_sirenVoice;

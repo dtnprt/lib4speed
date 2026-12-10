@@ -2086,7 +2086,7 @@ void nfs4AiFinishedSpeed(const Nfs4AiWorld& w, Nfs4Rec car)
 
 bool nfs4AiRacerTask(const Nfs4AiWorld& w, Nfs4Rec car)
 {
-    if (w.gameType == 3) return false;   // pursuit lane votes : not ported
+    if (w.gameType == 3) return false;   // pursuit lane votes: not ported
     const uint32_t s0 = car.u(0x688);
     if (s0 > 1 && s0 != 4) return false;   // states 2, 3, 5, 6, 7: not ported
     const int gate = nfs4AiBrainGate(w, car);

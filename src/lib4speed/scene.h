@@ -80,6 +80,7 @@ struct CarInstance {
     float placement[16] = {};       // column-major car -> world matrix at the start
     std::string name;
     std::string specPath;   // carp.txt of the unpacked car
+    std::string sourceDir;  // the car's folder in the game data (NFS4: DATA/CARS/<NAME> with CAR.VIV)
     std::vector<std::array<float, 3>> paints;   // the FCE primary colours (brightness corrected)
     std::vector<std::string> paintNames;
 };
