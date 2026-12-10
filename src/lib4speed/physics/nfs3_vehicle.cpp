@@ -351,6 +351,7 @@ bool Nfs3Vehicle::contactDeepest(glm::vec3& pos, glm::vec3& vel, const glm::vec3
     body.inertiaScale = std::sqrt(m_half[0] * m_half[0] + m_half[1] * m_half[1] + m_half[2] * m_half[2]);
     body.right = R0; body.up = R1; body.fwd = R2;
     const bool hit = physics::cornerContact(body, deepest, n, point);
+    m_deepest = deepest;
     pos = body.pos; vel = body.vel;
     for (int k = 0; k < 3; ++k) m_state.angularVelocity[k] = body.angVel[k];
     impulse = body.impulse;
@@ -378,6 +379,45 @@ void Nfs3Vehicle::absorbCarBody(const physics::CarBody& b, bool tried, bool stro
     if (strong) ++m_airCounter;
 }
 
+void Nfs3Vehicle::noteHit(float impulse, const glm::vec3& point, const glm::vec3& normal)
+{
+    if (!m_damageOn || !(impulse > m_hit.strength)) return;
+    m_hit.strength = impulse; m_hit.point = point; m_hit.normal = normal;
+}
+
+/* car_damage_update (called from the car tick after the collisions): the hit strength k grows a part's damage d by k * c * 0.2 when k * c > d * 0.2, clamped to 0..1.
+   Hits above 5 grow the body (c = 0.00625). The contact point in the car's frame picks a quadrant; there a normal across the car (|nx| > 0.5) and a
+   contact below the centre (y < 0) grow the quadrant's panel (c = 0.0238095) and the part behind it (c = 0.0285714); a normal along the car grows the
+   engine (c = 0.00714286): front hits (nz < -0.5) for a front engine, rear hits (nz > 0.5) for a rear one. Not ported: the extra kind 0x10000, the
+   skip for human cars in state 3/4 (car+0x2ac), the damage option (off unless enabled by the caller). */
+void Nfs3Vehicle::applyDamage(const glm::vec3& originG)
+{
+    const Hit h = m_hit;
+    m_hit = Hit{};
+    if (!m_damageOn || !(h.strength > 0.f)) return;
+    auto grow = [&](int part, float c) {
+        float& d = m_damage[size_t(part)];
+        if (!(h.strength * c > d * 0.2f)) return;
+        d = std::min(1.f, std::max(0.f, d + h.strength * c * 0.2f));
+    };
+    const glm::vec3 R0(m_axes[0], m_axes[1], m_axes[2]), R1(m_axes[3], m_axes[4], m_axes[5]), R2(m_axes[6], m_axes[7], m_axes[8]);
+    const glm::vec3 d = h.point - originG;
+    const glm::vec3 p(glm::dot(d, R0), glm::dot(d, R1), glm::dot(d, R2));
+    glm::vec3 n(glm::dot(h.normal, R0), glm::dot(h.normal, R1), glm::dot(h.normal, R2));
+    if (glm::dot(n, -p) < 0.f) n = -n;   // towards the car's centre
+    if (glm::length(n) > 0.f) n = glm::normalize(n);
+    if (h.strength > 5.f) grow(8, 0.00625f);
+    const bool front = p.z > 0.f, left = p.x < 0.f;
+    const int quadrant = front ? (left ? 0 : 1) : (left ? 3 : 2);
+    const bool across = quadrant == 0 || quadrant == 3 ? n.x > 0.5f : n.x < -0.5f;
+    if (across && p.y < 0.f) { grow(quadrant, 0.0238095f); grow(quadrant + 4, 0.0285714f); }
+    if (front ? (n.z < -0.5f && !m_rearEngine) : (n.z > 0.5f && m_rearEngine)) grow(9, 0.00714286f);
+    if (std::getenv("L4S_DAMAGE_TRACE"))   // L4S_DAMAGE_TRACE: one line per damaging hit
+        std::printf("DAMAGE %d k %.2f at %.2f %.2f %.2f n %.2f %.2f %.2f | %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f body %.3f engine %.3f\n", m_ticks, double(h.strength), double(p.x), double(p.y), double(p.z), double(n.x), double(n.y), double(n.z),
+            double(m_damage[0]), double(m_damage[1]), double(m_damage[2]), double(m_damage[3]), double(m_damage[4]), double(m_damage[5]), double(m_damage[6]), double(m_damage[7]), double(m_damage[8]), double(m_damage[9]));
+    m_params.bodyDamage = m_damage[8];
+}
+
 void Nfs3Vehicle::carContacts(glm::vec3& originG)
 {
     for (Nfs3Vehicle* e : m_earlier)   // this car is the later one (a): it tests against the cars before it
@@ -390,10 +430,10 @@ void Nfs3Vehicle::carContacts(glm::vec3& originG)
         originG = a.pos;
         for (int k = 0; k < 3; ++k) { m_state.velocity[k] = a.vel[k]; m_state.angularVelocity[k] = a.angVel[k]; }
         if (r.a.tried) { m_lastImpulse = a.impulse; m_impact = std::max(m_impact, std::fabs(a.impulse)); }
-        if (r.a.hit) m_lastHitCar = e;
+        if (r.a.hit) { m_lastHitCar = e; noteHit(std::fabs(a.impulse), r.contact.point, r.contact.normal); }
         if (r.a.strong) ++m_airCounter;
         e->absorbCarBody(b, r.b.tried, r.b.strong);
-        if (r.b.hit) e->m_lastHitCar = this;
+        if (r.b.hit) { e->m_lastHitCar = this; e->noteHit(std::fabs(b.impulse), r.contact.point, r.contact.normal); }
     }
     for (physics::CarBody other : m_carContacts)
     {
@@ -411,6 +451,7 @@ void Nfs3Vehicle::carContacts(glm::vec3& originG)
         originG = self.pos;
         for (int k = 0; k < 3; ++k) { m_state.velocity[k] = self.vel[k]; m_state.angularVelocity[k] = self.angVel[k]; }
         if (r.b.tried) { m_lastImpulse = self.impulse; m_impact = std::max(m_impact, std::fabs(self.impulse)); }
+        if (r.b.hit) noteHit(std::fabs(self.impulse), r.contact.point, r.contact.normal);
         if (r.b.strong) ++m_airCounter;
     }
     m_carContacts.clear();
@@ -480,7 +521,7 @@ void Nfs3Vehicle::objectContact(glm::vec3& originG)
         float impulse = 0.f;
         const bool hit = contactDeepest(originG, vel, n, point, 0.f, impulse);
         for (int k = 0; k < 3; ++k) m_state.velocity[k] = vel[k];
-        if (hit) { m_impact = std::max(m_impact, 0.5f * std::fabs(impulse)); m_lastImpulse = impulse; }
+        if (hit) { m_impact = std::max(m_impact, 0.5f * std::fabs(impulse)); m_lastImpulse = impulse; noteHit(0.5f * std::fabs(impulse), m_deepest, n); }   // car_damage_update scales object hits (0x6xxxx) by 0.5
         if (hit && !m_human && m_hitReaction) m_hitReaction(0, impulse, nullptr, nullptr);   // computer cars (flag 2) back up when slow
         if (std::getenv("L4S_WALL_TRACE")) std::printf("OBJHIT %d object %d type %d radius %.2f at %.2f %.2f %.2f impulse %.3f\n", m_ticks, o.id, int(o.type), double(o.radius), double(o.pos.x), double(o.pos.y), double(o.pos.z), double(impulse));
     }
@@ -533,6 +574,7 @@ bool Nfs3Vehicle::wallContact(glm::vec3& originG)
             for (int k = 0; k < 3; ++k) { m_state.velocity[k] = body.vel[k]; m_state.angularVelocity[k] = body.angVel[k]; }
             m_impact = std::max(m_impact, std::fabs(body.impulse));
             m_lastImpulse = body.impulse;
+            noteHit(std::fabs(body.impulse), world, wall.normal);   // kind 0x3xxxx, contact corner car+0x1bc, wall normal car+0x1b0
             if (!m_human && m_hitReaction) m_hitReaction(1, body.impulse, nullptr, &wall.normal.x);   // computer cars back up from a wall ahead
             return true;
         }
@@ -1052,6 +1094,7 @@ void Nfs3Vehicle::tick(const VehicleInput& in)
         roadLimit(originG);
         carContacts(originG);   // the cars processed after this one
     }   // the order of the collision task:, then
+    applyDamage(originG);   // NFS4 car_damage_update, after the collisions of the tick
     // (runs in the task right after the collision task): on the take-off tick, without an impulse this tick and moving away from the plane (v.n > 0), the angular velocity goes into the body frame,
     // the pitch rate is scaled by 0.15 (the roll/yaw part by 1) and, for the human car (flag 4), coupled to the local forces (z += 0.04 f.x, x -= 0.00354 f.z); then back to the world frame
     (void)impulseBefore;

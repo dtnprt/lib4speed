@@ -630,6 +630,7 @@ int main(int argc, char* argv[])
                 if (!sound.loadNfs4Car(carDirForSound)) sound.loadCar(carDirForSound);   // NFS4: careng.bnk + tables in CAR.VIV
             vehicle.setManualGearbox(manual || getenv("L4S_MANUAL") != nullptr);
             vehicle.init(spec, &road, road.point(0).position, road.point(0).forward, &ground);
+            if (nfs4 && !SDL_getenv("L4S_NO_DAMAGE")) vehicle.enableNfs4Damage(false);   // L4S_NO_DAMAGE: the damage option off (1); the engine position (car record 0x3b9) is not known yet: front
             trackQuads.set(scene.trackQuads, scene.trackSlices);
             trackQuads.setObjects(scene.trackObjects);
             vehicle.setTrackQuads(&trackQuads);
@@ -942,6 +943,7 @@ int main(int argc, char* argv[])
                     sp.rpm = vehicle.rpm(); sp.redline = soundRedline; sp.throttle = lastInput.throttle; sp.speed = vehicle.speed();
                     sp.pedal = vehicle.pedalByte(); sp.airTicks = vehicle.airTicks();
                     sp.carSpeed = std::fabs(vehicle.speed());
+                    sp.engineDamage = vehicle.damage()[9];
                     {   // the listener of the NFS4 engine tables: the camera of the last frame
                         const glm::vec3 d = vehicle.position() - pos;
                         const float len = glm::length(d);

@@ -183,7 +183,13 @@ void SoundEngine::tickNfs4(const SoundParams& p, int bend, int throttle)
     }
     // the rpm index: k * (rpm - idle / 2) * 512 / (150 * redline), k = 115
     const int rpm = int(p.rpm), idle = int(p.idleRpm), redline = std::max(1, int(p.redline));
-    const int index = std::min(std::max(115 * ((rpm - (idle >> 1)) << 9) / ((redline + (redline >> 1)) * 100), 0), 0x1ff);
+    int index = std::min(std::max(115 * ((rpm - (idle >> 1)) << 9) / ((redline + (redline >> 1)) * 100), 0), 0x1ff);
+    if (p.engineDamage > 0.5f && oppRand() % 100 > 90)
+    {   /* a damaged engine (car+0x57c > 0.5, damage option 0 or 2) stutters: on 9 % of the ticks the rpm index drops by 40; on
+           4 % of those it backfires: GEN.BNK sample 0x12 at a random pitch 0..127, centred, at the engine's level */
+        index = std::max(index - 40, 0);
+        if (oppRand() % 100 > 95) playShot(0x12, oppRand() & 0x7f, master, 0.f);
+    }
     int t = std::min(throttle + (throttle >> 5), 127);
     if (t < 4) t = 0;
     // which side of the car is heard: 30 inside; outside 44 beside the car, more behind it (mono samples: the exhaust), less in
@@ -225,6 +231,14 @@ void SoundEngine::tickNfs4(const SoundParams& p, int bend, int throttle)
         else if (m_n4Vol[j] < v) m_n4Vol[j] = std::min(m_n4Vol[j] + 2, v);
         m_n4Out[j] = m_n4Vol[j];
     }
+}
+
+void SoundEngine::playShot(int sample, int bend, int vol, float pan)
+{
+    if (!m_sfx || vol <= 0) return;
+    if (m_stream) SDL_LockAudioStream(m_stream);
+    if (m_shotQueued < kShots) m_shotQueue[m_shotQueued++] = Shot{sample, bend, std::min(vol, 127), pan, 0.0};
+    if (m_stream) SDL_UnlockAudioStream(m_stream);
 }
 
 int SoundEngine::loadOpponentBank(const std::string& carDir)
@@ -692,6 +706,41 @@ void SoundEngine::render(float* out, int frames)
             out[2 * i] += x * side[0] * 1.41421356f;
             out[2 * i + 1] += x * side[1] * 1.41421356f;
             ov.pos += step;
+        }
+    }
+    for (int q = 0; q < m_shotQueued; ++q)
+    {   // new one-shots take a free voice, else the oldest one
+        int best = 0;
+        for (int v = 0; v < kShots; ++v)
+        {
+            if (m_shots[v].sample < 0) { best = v; break; }
+            if (m_shots[v].pos > m_shots[best].pos) best = v;
+        }
+        m_shots[best] = m_shotQueue[q];
+    }
+    m_shotQueued = 0;
+    for (Shot& sh : m_shots)
+    {   // the one-shot voices: a GEN.BNK sample once, pitch bent, panned
+        if (sh.sample < 0) continue;
+        if (!m_sfx || size_t(sh.sample) >= m_sfx->sounds.size() || m_sfx->sounds[size_t(sh.sample)].zones.empty()) { sh.sample = -1; continue; }
+        const SoundZone& z = m_sfx->sounds[size_t(sh.sample)].zones[0];
+        const int cents = z.baseCents + (sh.bend - 64) * z.bendRangeCents / 64;
+        const double step = std::exp2(double(cents) / 1200.0) * double(z.rate) / double(kRate);
+        const float gain = float(sh.vol) / 127.f * float(z.volume) / 127.f * master * 0.5f;
+        const float side[2] = {std::sqrt(0.5f * (1.f - sh.pan)), std::sqrt(0.5f * (1.f + sh.pan))};
+        const int frames0 = int(z.pcm.size()) / z.channels;
+        for (int i = 0; i < frames; ++i)
+        {
+            const int k = int(sh.pos);
+            if (k + 1 >= frames0) { sh.sample = -1; break; }
+            const float f = float(sh.pos - k);
+            for (int c = 0; c < 2; ++c)
+            {
+                const int ch = z.channels == 2 ? c : 0;
+                const float x0 = z.pcm[size_t(k * z.channels + ch)], x1 = z.pcm[size_t((k + 1) * z.channels + ch)];
+                out[2 * i + c] += (x0 + (x1 - x0) * f) * (1.f / 32768.f) * gain * side[c] * 1.41421356f;
+            }
+            sh.pos += step;
         }
     }
     if (m_nfs4 && m_sfx && !m_sfx->sounds.empty() && !m_sfx->sounds[0].zones.empty())

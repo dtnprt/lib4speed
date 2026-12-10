@@ -13,6 +13,7 @@
 #include "car_tick.h"
 #include "ground_contact.h"
 
+#include <array>
 #include <functional>
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -91,6 +92,11 @@ public:
     AirModel airModel() const { return m_airModel; }
     /* strongest impact speed since the last call (for sound/camera effects), resets */
     float takeImpact() { const float i = m_impact; m_impact = 0.f; return i; }
+    /* NFS4 damage (car_damage_update): ten values 0..1 at car+0x558..0x57c, grown by the strongest hit of each tick.
+       0..3 the panels front left, front right, rear right, rear left; 4..7 the parts behind them; 8 the body (grip: stiffness * (1 - d / 2)); 9 the engine.
+       The engine takes front hits, or rear hits for a rear engine (the car record byte 0x3b9, not in carp.txt). Off unless enabled. */
+    void enableNfs4Damage(bool rearEngine) { m_damageOn = true; m_rearEngine = rearEngine; }
+    const std::array<float, 10>& damage() const { return m_damage; }
     /* the tyre sound of an axle (0 front: channel 8, 1 rear: channel 10) after: the sound of the surface
        (car+0x990.., 0 = silent) and the strength 0..10 */
     struct TyreSound { int sound = 0; float strength = 0.f; };
@@ -202,6 +208,14 @@ private:
     glm::vec3 m_pitchRate{0.f};   // pitch/roll rate measured on the ground (turns/s, game coordinates)
     bool m_wasAirborne = false;
     float m_impact = 0.f;   // strongest wall hit speed since the last query (m/s)
+    /* the strongest hit of this tick for the damage: impulse (car+0x1ac), contact point (car+0x1bc) and normal towards the car (car+0x1b0), game coordinates */
+    struct Hit { float strength = 0.f; glm::vec3 point{0.f}, normal{0.f}; };
+    Hit m_hit;
+    void noteHit(float impulse, const glm::vec3& point, const glm::vec3& normal);
+    void applyDamage(const glm::vec3& originG);   // car_damage_update
+    glm::vec3 m_deepest{0.f};   // the corner contactDeepest pushed last
+    bool m_damageOn = false, m_rearEngine = false;
+    std::array<float, 10> m_damage{};
     AirModel m_airModel = AirModel::Original;
     float m_axVis = 0, m_ayVis = 0;
     glm::vec3 m_lastVelocity{0};
