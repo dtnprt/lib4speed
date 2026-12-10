@@ -955,6 +955,7 @@ int main(int argc, char* argv[])
                     sp.carSpeed = std::fabs(vehicle.speed());
                     sp.engineDamage = vehicle.damage()[9];
                     sp.horn = hornHeld;
+                    if (useNfs4Ai) nfs4Ai.setHorn(0, hornHeld);
                     sp.roadKind = vehicle.roadKind(); sp.weatherSet = vehicle.weather();
                     {   // covered road when the polygon under the car has bit 0x20, else the slice side kind 2
                         const glm::vec3 g = vehicle.originGame();
