@@ -41,12 +41,14 @@ struct SoundParams {
     int carLevel = 70;
     /* NFS4: the other cars' engines: per car the squared distance in metres to the listener (the player's car),
        its side (-1 left .. 1 right), the Doppler factor of (16.16: 220 / (220 + receding speed)), rpm, redline (perf+0x178),
-       speed in m/s, the bank of loadOpponentBank (-1: none) and whether it is a police car (car+0x1f8 bit 0x10) */
-    struct OtherCar { int id = -1, bank = -1; float dist2 = 0.f, pan = 0.f; int doppler = 65536; float rpm = 0.f, redline = 6000.f, speed = 0.f; bool police = false; };
+       speed in m/s, the bank of loadOpponentBank (-1: none), whether it is a police car (car+0x1f8 bit 0x10) and its horn sounds
+       (car+0x456) */
+    struct OtherCar { int id = -1, bank = -1; float dist2 = 0.f, pan = 0.f; int doppler = 65536; float rpm = 0.f, redline = 6000.f, speed = 0.f; bool police = false, horn = false; };
     static constexpr int kOtherCars = 16;
     OtherCar others[kOtherCars];
     int otherCount = 0;
     int startIn = 0;            // ticks until the green light (> 0: the countdown, the opponents rev on the grid)
+    float carSpeed = 0.f;       // NFS4: the own car's speed in m/s (car+0x43c) for the wind voice
 };
 
 class SoundEngine {
@@ -116,10 +118,16 @@ private:
     OppSlot m_oppSlot[kOppSlots];
     int m_oppClock = 0, m_oppStartAt = -1;
     uint32_t m_oppRng = 0x1234567u;
-    std::atomic<int> m_oppBank[kOppSlots] = {-1, -1, -1, -1}, m_oppSample[kOppSlots] = {-1, -1, -1, -1}, m_oppBend[kOppSlots] = {64, 64, 64, 64}, m_oppVol[kOppSlots] = {};
-    std::atomic<float> m_oppPan[kOppSlots] = {};
+    static constexpr int kOppVoices = 2 * kOppSlots;   // per slot the engine (channel slot + 4) and the horn (channel slot + 0x1b)
+    std::atomic<int> m_oppBank[kOppVoices] = {-1, -1, -1, -1, -1, -1, -1, -1}, m_oppSample[kOppVoices] = {-1, -1, -1, -1, -1, -1, -1, -1},
+                     m_oppBend[kOppVoices] = {64, 64, 64, 64, 64, 64, 64, 64}, m_oppVol[kOppVoices] = {};
+    std::atomic<float> m_oppPan[kOppVoices] = {};
     struct OppVoice { int bank = -1, sample = -1; double pos = 0.0; };
-    OppVoice m_oppVoice[kOppSlots];
+    OppVoice m_oppVoice[kOppVoices];
+    int m_genBank = -1;   // NFS4: DATA/AUDIO/SFX/GEN.BNK in m_oppBanks (bank slot 2 of the original: wind, police, horns 0xa / 0xb)
+    bool m_nfs4 = false;  // NFS4 levels for the tyre channels
+    std::atomic<int> m_windVol{0};   // NFS4: the wind (GEN.BNK sample 0, -> voice)
+    TyreVoice m_windVoice;
     void tickOpponents(const SoundParams& p);
     int oppRand() { m_oppRng = m_oppRng * 1103515245u + 12345u; return int((m_oppRng >> 16) & 0x7fff); }
     // the siren: wail (sample 0) for 240..359 ticks, yelp (sample 1) for 120..179, alternating while it sounds

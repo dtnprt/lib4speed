@@ -941,6 +941,7 @@ int main(int argc, char* argv[])
                     SoundParams sp;
                     sp.rpm = vehicle.rpm(); sp.redline = soundRedline; sp.throttle = lastInput.throttle; sp.speed = vehicle.speed();
                     sp.pedal = vehicle.pedalByte(); sp.airTicks = vehicle.airTicks();
+                    sp.carSpeed = std::fabs(vehicle.speed());
                     {   // the listener of the NFS4 engine tables: the camera of the last frame
                         const glm::vec3 d = vehicle.position() - pos;
                         const float len = glm::length(d);
@@ -978,7 +979,7 @@ int main(int argc, char* argv[])
                         sp.startIn = virtualTime < kNfs4Countdown ? int(std::ceil((kNfs4Countdown - virtualTime) * 64.f)) : 0;
                         for (size_t i = 0; i < opps.size() && sp.otherCount < SoundParams::kOtherCars; ++i)
                         {
-                            if (!opps[i] || i >= oppSoundBank.size() || oppSoundBank[i] < 0) continue;
+                            if (!opps[i] || i >= oppSoundBank.size() || (oppSoundBank[i] < 0 && !oppPolice[i])) continue;
                             SoundParams::OtherCar& oc = sp.others[sp.otherCount++];
                             const glm::vec3 d = opps[i]->position() - vehicle.position();
                             const float len = std::sqrt(std::max(glm::dot(d, d), 1e-4f));
@@ -988,6 +989,7 @@ int main(int argc, char* argv[])
                             oc.dist2 = len * len; oc.pan = glm::dot(d, right) / len;
                             oc.doppler = int(220.f / std::max(1.f, 220.f + recede) * 65536.f);
                             oc.rpm = opps[i]->rpm(); oc.redline = oppRedline[i]; oc.speed = opps[i]->speed(); oc.police = oppPolice[i];
+                            oc.horn = nfs4Ai.hornOn(i + 1);
                         }
                     }
                     sound.set(sp, dt);

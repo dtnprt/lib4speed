@@ -115,6 +115,34 @@ bool SoundEngine::loadNfs4Car(const std::string& carDir)
             }
         }
         if (!found) SDL_Log("sound: nfs4.exe not found or not recognised in %s, plain fade curve", game.string().c_str());
+        // the general effects, bank slot 2 of the original ("Gen"): DATA/AUDIO/SFX/GEN.BNK, names in any case. Sample 0 the
+        // wind, 1 the police cars' rolling noise, 0xa / 0xb police horns, 0x12 the rev limiter, 0x29..0x2f the tyres as in NFS3
+        std::filesystem::path at = game;
+        for (const char* part : {"data", "audio", "sfx", "gen.bnk"})
+        {
+            std::filesystem::path next;
+            for (const auto& e : std::filesystem::directory_iterator(at, ec))
+            {
+                std::string n = e.path().filename().string();
+                for (char& c : n) c = char(std::tolower(static_cast<unsigned char>(c)));
+                if (n == part) { next = e.path(); break; }
+            }
+            at = next;
+            if (at.empty()) break;
+        }
+        auto gen = std::make_shared<SoundBank>();
+        std::ifstream gf(at, std::ios::binary);
+        const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(gf)), {});
+        if (!at.empty() && gen->load(bytes) && gen->sounds.size() > 0x4a)
+        {
+            if (m_stream) SDL_LockAudioStream(m_stream);
+            m_sfx = gen;
+            m_oppBankDirs.push_back(at.string());
+            m_oppBanks.push_back(gen);
+            m_genBank = int(m_oppBanks.size()) - 1;
+            if (m_stream) SDL_UnlockAudioStream(m_stream);
+        }
+        else SDL_Log("sound: no DATA/AUDIO/SFX/GEN.BNK in %s: no wind, synthesised tyres", game.string().c_str());
     }
     if (m_stream) SDL_LockAudioStream(m_stream);
     m_n4Bank = bank;
@@ -122,6 +150,7 @@ bool SoundEngine::loadNfs4Car(const std::string& carDir)
     std::memcpy(m_n4Gain, gain, 128);
     for (int j = 0; j < 16; ++j) { m_n4On[j] = false; m_n4Vol[j] = 0; m_n4Run[j] = 0; m_n4Sample[j] = int8_t(m_n4Table[j >> 3][0x20 + size_t(j & 7)]); }
     m_voices.clear(); m_bank.reset();
+    m_nfs4 = true;
     if (m_stream) SDL_UnlockAudioStream(m_stream);
     return true;
 }
@@ -142,6 +171,16 @@ void SoundEngine::tickNfs4(const SoundParams& p, int bend, int throttle)
     if (extra + level > 127) extra = 127 - level;
     constexpr int engineVolume = 127;                    // the engine volume of the options
     const int master = (level + extra) * engineVolume * loud >> 14;
+    {   /* the wind (-> voice, GEN.BNK sample 0, pitch 64): twice the speed, 0..127; outside the car * 6 / 10; times
+           the engine's loudness term (bend + 40) * near >> 7; level (car level + 25) * engine volume * w >> 14. Not ported: + 30 in
+           segments with flag 0x20, + a quarter on road kinds 2, 10..13 (car+0x1d8) with their bump sounds 0x1c / 0x1d,
+           the track bridge rumble */
+        int w = std::min(2 * std::abs(int(std::lrint(p.carSpeed))), 127);
+        if (!p.interior) w = w * 6 / 10;
+        const int term = std::min(std::max((bend + 0x28) * near >> 7, 0), 127);
+        w = w * term >> 7;
+        m_windVol = (level + 25) * engineVolume * w >> 14;
+    }
     // the rpm index: k * (rpm - idle / 2) * 512 / (150 * redline), k = 115
     const int rpm = int(p.rpm), idle = int(p.idleRpm), redline = std::max(1, int(p.redline));
     const int index = std::min(std::max(115 * ((rpm - (idle >> 1)) << 9) / ((redline + (redline >> 1)) * 100), 0), 0x1ff);
@@ -223,7 +262,8 @@ void SoundEngine::tickOpponents(const SoundParams& p)
     int order[SoundParams::kOtherCars], cnt = 0;
     for (int i = 0; i < n; ++i)
         if (p.others[i].id >= 0 && p.others[i].dist2 < float(range)) order[cnt++] = i;
-    std::sort(order, order + cnt, [&p](int a, int b) { return p.others[a].dist2 < p.others[b].dist2; });
+    for (int i = 1; i < cnt; ++i)   // nearest first (at most 16)
+        for (int j = i; j > 0 && p.others[order[j]].dist2 < p.others[order[j - 1]].dist2; --j) std::swap(order[j], order[j - 1]);
     cnt = std::min(cnt, kOppSlots);
     // the slots keep their cars while they stay among the nearest; new ones take the free slots
     for (OppSlot& sl : m_oppSlot)
@@ -246,7 +286,23 @@ void SoundEngine::tickOpponents(const SoundParams& p)
         OppSlot& sl = m_oppSlot[s];
         const SoundParams::OtherCar* c = nullptr;
         for (int i = 0; i < n && sl.car >= 0; ++i) if (p.others[i].id == sl.car) c = &p.others[i];
-        if (!c || c->bank < 0) { m_oppSample[s] = -1; continue; }
+        if (!c || (c->bank < 0 && !(c->police && m_genBank >= 0))) { m_oppSample[s] = -1; m_oppSample[s + kOppSlots] = -1; continue; }
+        {   /* the horn (car+0x456) on channel slot + 0x1b: volume (75^2 - d^2) * 127 / 75^2; police GEN.BNK 0xa (0xb for the
+               pursuit models 0x38..0x40) at the model's pitch [model], others ocareng.bnk sample 3 at 64; times the Doppler */
+            const int h = s + kOppSlots;
+            const int d2h = int(c->dist2);
+            const int hv = c->horn && d2h < range ? (range - d2h) * 127 / range : 0;
+            const int hbank = c->police ? m_genBank : c->bank;
+            if (hv <= 0 || hbank < 0) m_oppSample[h] = -1;
+            else
+            {
+                m_oppVol[h] = (c->police ? 95 : 70 + 10) * 127 * hv >> 14;
+                m_oppBend[h] = std::min(std::max(int((int64_t(64) * c->doppler) >> 16), 0), 127);
+                m_oppPan[h] = std::min(std::max(c->pan, -1.f), 1.f);
+                m_oppBank[h] = hbank;
+                m_oppSample[h] = c->police ? 0xa : 3;
+            }
+        }
         const int redline = std::max(1000, int(c->redline)), scale = redline + 2000;
         int bend;
         if (c->police) bend = 0x4a;
@@ -311,20 +367,20 @@ void SoundEngine::tickOpponents(const SoundParams& p)
             v = (bend + 0x28) * nearV >> 7;
         }
         v = std::min(std::max(v, 0), 127);
-        if (v == 0) { m_oppSample[s] = -1; continue; }
+        if (v == 0 || (c->police && m_genBank < 0)) { m_oppSample[s] = -1; continue; }
         constexpr int fxVolume = 127, oppLevel = 70;   // (the options), [car]
         m_oppVol[s] = (c->police ? 95 : oppLevel + 10) * fxVolume * v >> 14;
         m_oppBend[s] = std::min(std::max(int((int64_t(bend) * c->doppler) >> 16), 0), 127);
         m_oppPan[s] = std::min(std::max(c->pan, -1.f), 1.f);
-        m_oppBank[s] = c->bank;
+        m_oppBank[s] = c->police ? m_genBank : c->bank;   // police: bank slot 2 (GEN.BNK) by the channel table
         m_oppSample[s] = c->police ? 1 : 0;
     }
     static const bool trace = SDL_getenv("L4S_OPP_SOUND_TRACE") != nullptr;   // L4S_OPP_SOUND_TRACE=1: the other cars' engine slots per tick
     if (trace)
     {
-        std::printf("OPPSND tick %d grid %d", m_oppClock, int(grid));
+        std::printf("OPPSND tick %d grid %d wind %d", m_oppClock, int(grid), m_windVol.load());
         for (int s = 0; s < kOppSlots; ++s)
-            std::printf(" | s%d car %d smp %d bend %d vol %d pan %.2f rpm %d", s, m_oppSlot[s].car, m_oppSample[s].load(), m_oppBend[s].load(), m_oppVol[s].load(), double(m_oppPan[s].load()), m_oppSlot[s].rpm);
+            std::printf(" | s%d car %d smp %d bend %d vol %d pan %.2f rpm %d horn %d", s, m_oppSlot[s].car, m_oppSample[s].load(), m_oppBend[s].load(), m_oppVol[s].load(), double(m_oppPan[s].load()), m_oppSlot[s].rpm, m_oppSample[s + kOppSlots].load() >= 0 ? m_oppVol[s + kOppSlots].load() : 0);
         std::printf("\n");
     }
 }
@@ -394,7 +450,8 @@ void SoundEngine::set(const SoundParams& p, float dt)
                 continue;
             }
             m_tyreBend[a] = bend;
-            m_tyreVol[a] = vol * sfxVolume * 63 >> 14;   // channels 8..11: SNDvol(x * * 63 >> 14)
+            m_tyreVol[a] = m_nfs4 ? vol * 127 * 65 >> 14             // NFS4: channels 8..11 x the engine volume * 65 >> 14
+                                  : vol * sfxVolume * 63 >> 14;  // channels 8..11: SNDvol(x * * 63 >> 14)
         }
         // the siren: audible within 75 m, the volume falls with the squared distance
         if (!m_siren || p.sirenDist2 < 0.f)
@@ -604,8 +661,8 @@ void SoundEngine::render(float* out, int frames)
                 tv.pos += step;
             }
         }
-    for (int s = 0; s < kOppSlots; ++s)
-    {   // the other cars' engines: a sample of their ocareng.bnk each, looped, panned
+    for (int s = 0; s < kOppVoices; ++s)
+    {   // the other cars' engines and horns: a sample of their ocareng.bnk (or GEN.BNK) each, looped, panned
         OppVoice& ov = m_oppVoice[s];
         const int bank = m_oppBank[s].load(), sample = m_oppSample[s].load();
         if (bank != ov.bank || sample != ov.sample) { ov.bank = bank; ov.sample = sample; ov.pos = 0.0; }
@@ -635,6 +692,33 @@ void SoundEngine::render(float* out, int frames)
             out[2 * i] += x * side[0] * 1.41421356f;
             out[2 * i + 1] += x * side[1] * 1.41421356f;
             ov.pos += step;
+        }
+    }
+    if (m_nfs4 && m_sfx && !m_sfx->sounds.empty() && !m_sfx->sounds[0].zones.empty())
+    {   // the NFS4 wind: GEN.BNK sample 0 (stereo), looped, at its own pitch
+        const SoundZone& z = m_sfx->sounds[0].zones[0];
+        TyreVoice& wv = m_windVoice;
+        const float gain = float(m_windVol.load()) / 127.f * float(z.volume) / 127.f * master * 0.5f;
+        const double step = std::exp2(double(z.baseCents) / 1200.0) * double(z.rate) / double(kRate);
+        const int frames0 = int(z.pcm.size()) / z.channels;
+        const int loopEnd = z.loopEnd >= 0 ? std::min(z.loopEnd, frames0 - 1) : frames0 - 1;
+        for (int i = 0; gain > 0.f && i < frames; ++i)
+        {
+            if (wv.pos > double(loopEnd))
+            {
+                if (z.loopStart < 0) break;
+                wv.pos -= double(loopEnd + 1 - z.loopStart);
+            }
+            const int k = int(wv.pos);
+            const float f = float(wv.pos - k);
+            const int k1 = k + 1 > loopEnd ? (z.loopStart >= 0 ? z.loopStart : k) : k + 1;
+            for (int c = 0; c < 2; ++c)
+            {
+                const int ch = z.channels == 2 ? c : 0;
+                const float x0 = z.pcm[size_t(k * z.channels + ch)], x1 = z.pcm[size_t(k1 * z.channels + ch)];
+                out[2 * i + c] += (x0 + (x1 - x0) * f) * (1.f / 32768.f) * gain;
+            }
+            wv.pos += step;
         }
     }
     if (m_siren)
