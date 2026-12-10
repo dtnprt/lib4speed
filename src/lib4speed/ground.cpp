@@ -37,6 +37,35 @@ void Ground::build(const std::vector<float>& triangles, const std::vector<float>
     }
 }
 
+int Ground::roadKind(float x, float z, float yHint, float stepUp) const
+{   // the same triangle choice as query(): the highest one under (x, z) at most stepUp above yHint
+    if (m_grid.empty() || m_kind.empty())
+        return -1;
+    const int cx = int(std::floor((x - m_minX) / m_cell)), cz = int(std::floor((z - m_minZ) / m_cell));
+    if (cx < 0 || cz < 0 || cx >= m_nx || cz >= m_nz)
+        return -1;
+    int kind = -1;
+    float best = -1e30f;
+    for (unsigned t : m_grid[size_t(cz) * size_t(m_nx) + size_t(cx)])
+    {
+        const float* v = &m_tris[size_t(t) * 9];
+        const float d = (v[5] - v[8]) * (v[0] - v[6]) + (v[6] - v[3]) * (v[2] - v[8]);
+        if (std::fabs(d) < 1e-9f)
+            continue;
+        const float a = ((v[5] - v[8]) * (x - v[6]) + (v[6] - v[3]) * (z - v[8])) / d;
+        const float b = ((v[8] - v[2]) * (x - v[6]) + (v[0] - v[6]) * (z - v[8])) / d;
+        const float c = 1.f - a - b;
+        if (a < -1e-4f || b < -1e-4f || c < -1e-4f)
+            continue;
+        const float h = a * v[1] + b * v[4] + c * v[7];
+        if (h > yHint + stepUp || h <= best)
+            continue;
+        best = h;
+        kind = m_kind[size_t(t)] != 255 ? int(m_kind[size_t(t)]) : -1;
+    }
+    return kind;
+}
+
 bool Ground::query(float x, float z, float yHint, float stepUp, float& y, glm::vec3& normal, int* surface, glm::vec3* origin, glm::vec3* geo) const
 {
     if (m_grid.empty())

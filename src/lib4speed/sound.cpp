@@ -171,15 +171,31 @@ void SoundEngine::tickNfs4(const SoundParams& p, int bend, int throttle)
     if (extra + level > 127) extra = 127 - level;
     constexpr int engineVolume = 127;                    // the engine volume of the options
     const int master = (level + extra) * engineVolume * loud >> 14;
-    {   /* the wind (-> voice, GEN.BNK sample 0, pitch 64): twice the speed, 0..127; outside the car * 6 / 10; times
-           the engine's loudness term (bend + 40) * near >> 7; level (car level + 25) * engine volume * w >> 14. Not ported: + 30 in
-           segments with flag 0x20, + a quarter on road kinds 2, 10..13 (car+0x1d8) with their bump sounds 0x1c / 0x1d,
-           the track bridge rumble */
-        int w = std::min(2 * std::abs(int(std::lrint(p.carSpeed))), 127);
+    {   /* the wind (-> voice, GEN.BNK sample 0, pitch 64): twice the speed, + a quarter on the road kinds 2, 10..13
+           (car+0x1d8), 0..127; outside the car * 6 / 10; times the engine's loudness term (bend + 40) * near >> 7; level (car level
+           + 25) * engine volume * w >> 14. Not ported: + 30 in segments with flag 0x20, the bridge rumble, the
+           second bump 0x1d (car+0xa0c, car+0x80 / car+0x19c thresholds) */
+        const int w0 = 2 * std::abs(int(std::lrint(p.carSpeed)));
+        int w = w0;
+        const int kind = p.roadKind;
+        if (kind == 2 || (kind >= 10 && kind <= 13)) w += w / 4;   // the rough road kinds (the 0x18 / 0x5e stored with it are overwritten at)
+        if (kind == 7 || kind == 12)
+        {   /* road bumps, GEN.BNK 0x1c every max(8 - 2|v| / 16, 3) ticks while on the ground (car+0xdc < 0.2; not on track
+               0x12), pitch 0x28, centred, level 50 * effects volume * min(2|v|, 127) >> 14 */
+            const int period = std::max(8 - w0 / 16, 3);
+            m_bumpCounter = (m_bumpCounter + 1) % period;
+            if (m_bumpCounter == 0 && !p.airborne)
+            {
+                if (std::getenv("L4S_SOUND_TRACE")) std::printf("BUMP road kind %d period %d vol %d\n", kind, period, 50 * 127 * std::min(w0, 127) >> 14);
+                playShot(0x1c, 0x28, 50 * 127 * std::min(w0, 127) >> 14, 0.f);
+            }
+        }
+        w = std::min(w, 127);   // after the road kind and the bridge rumble (not ported)
         if (!p.interior) w = w * 6 / 10;
         const int term = std::min(std::max((bend + 0x28) * near >> 7, 0), 127);
         w = w * term >> 7;
         m_windVol = (level + 25) * engineVolume * w >> 14;
+        m_windBend = 0x40;   // 0x40 + the bridge rumble (0 / 30 alternating on tracks 3 and 6, slices 0x241..0x250 / 0x24b..0x259)
     }
     /* the own horn (while car+0x456 is set): careng.bnk sample 3 (0x7f of GEN.BNK with the flags 0xc0,
        not ported) on channel 0x10 (0x11 for the second player), volume the distance term, pitch 64 * Doppler (64 for the own
@@ -273,7 +289,17 @@ int SoundEngine::impactSample(int strength, int id)
             else s = odd ? 0x22 : 0x20;
         }
         break;
-    default: break;
+    default:   // the other ids (wet road 3, 0x10, 0x11, ...): > 65 0x21, > 45 0x20, > 30 0x25, > 15 0x22, else 0x1e; repeats swap
+        s = strength > 0x41 ? 0x21 : strength > 0x2d ? 0x20 : strength > 0x1e ? 0x25 : strength > 0xf ? 0x22 : 0x1e;
+        if (s == m_lastImpactSample && s != 0x21)
+        {
+            const bool odd = oppRand() & 1;
+            if (s == 0x1e) s = 0x22;
+            else if (s == 0x20) s = odd ? 0x25 : 0x22;
+            else if (s == 0x22) s = odd ? 0x1e : 0x25;
+            else if (s == 0x25) s = odd ? 0x1e : 0x22;
+        }
+        break;
     }
     m_lastImpactSample = s;
     return s;
@@ -468,8 +494,13 @@ void SoundEngine::set(const SoundParams& p, float dt)
         const int dist = p.interior ? 0 : int(std::max(0.f, p.listenerDist));
         constexpr int range = 0x15f9;
         const int near = dist * dist < range ? (range - dist * dist) * 127 / range : 0;
-        const int smp = impactSample(strength, 1);
-        if (std::getenv("L4S_SOUND_TRACE")) std::printf("IMPACT %.2f strength %d sample 0x%x vol %d\n", double(p.impact), strength, smp, 95 * 127 * near >> 14);
+        /* the wall's id: dword 7 of the surface record of the weather set and road kind (set * 864 + kind * 36) */
+        static const uint8_t ids[3][24] = {{1, 1, 7, 17, 1, 7, 3, 1, 16, 16, 1, 1, 1, 7, 0, 16, 1, 1, 1, 1, 1, 1, 1, 1},
+                                           {1, 3, 7, 7, 3, 7, 3, 3, 16, 16, 3, 3, 3, 7, 0, 16, 3, 3, 3, 3, 3, 3, 3, 3},
+                                           {1, 3, 7, 7, 3, 7, 3, 3, 16, 16, 3, 3, 3, 7, 0, 16, 3, 3, 3, 3, 3, 3, 3, 3}};
+        const int id = p.roadKind >= 0 && p.roadKind < 24 ? ids[std::min(std::max(p.weatherSet, 0), 2)][p.roadKind] : 1;
+        const int smp = impactSample(strength, id);
+        if (std::getenv("L4S_SOUND_TRACE")) std::printf("IMPACT %.2f strength %d road kind %d id %d sample 0x%x vol %d\n", double(p.impact), strength, p.roadKind, id, smp, 95 * 127 * near >> 14);
         playShot(smp, 64, 95 * 127 * near >> 14, 0.f, 0x1f);
     }
     // the engine voice, at the game's tick rate
@@ -838,7 +869,7 @@ void SoundEngine::render(float* out, int frames)
         const SoundZone& z = m_sfx->sounds[0].zones[0];
         TyreVoice& wv = m_windVoice;
         const float gain = float(m_windVol.load()) / 127.f * float(z.volume) / 127.f * master * 0.5f;
-        const double step = std::exp2(double(z.baseCents) / 1200.0) * double(z.rate) / double(kRate);
+        const double step = std::exp2(double(z.baseCents + (m_windBend.load() - 64) * z.bendRangeCents / 64) / 1200.0) * double(z.rate) / double(kRate);
         const int frames0 = int(z.pcm.size()) / z.channels;
         const int loopEnd = z.loopEnd >= 0 ? std::min(z.loopEnd, frames0 - 1) : frames0 - 1;
         for (int i = 0; gain > 0.f && i < frames; ++i)

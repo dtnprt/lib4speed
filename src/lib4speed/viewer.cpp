@@ -625,6 +625,7 @@ int main(int argc, char* argv[])
         if (loadCarSpec(scene.cars[0].specPath, spec, specError))
         {
             ground.build(scene.groundTriangles, scene.groundNormals, scene.groundSurface, scene.groundOrigins);
+            ground.setRoadKinds(scene.groundRoadKind);
             soundRedline = float(spec.redlineRpm);
             soundIdle = float(spec.minRpm);
             if (sound.active() || SDL_getenv("L4S_SOUND_DUMP"))
@@ -949,6 +950,7 @@ int main(int argc, char* argv[])
                     sp.carSpeed = std::fabs(vehicle.speed());
                     sp.engineDamage = vehicle.damage()[9];
                     sp.horn = hornHeld;
+                    sp.roadKind = vehicle.roadKind(); sp.weatherSet = vehicle.weather();
                     {   // the listener of the NFS4 engine tables: the camera of the last frame
                         const glm::vec3 d = vehicle.position() - pos;
                         const float len = glm::length(d);
@@ -1002,7 +1004,7 @@ int main(int argc, char* argv[])
                     sound.set(sp, dt);
                     static std::FILE* soundDump = SDL_getenv("L4S_SOUND_DUMP") ? std::fopen(SDL_getenv("L4S_SOUND_DUMP"), "wb") : nullptr;
                     if (soundDump) { sound.renderToFile(soundDump, dt); std::fflush(soundDump); }
-                    if (SDL_getenv("L4S_SOUND_TRACE")) std::printf("SND rpm %.0f pedal %d air %d tyre %d %.2f %d %.2f siren %.1f m pan %.2f bend %d\n", double(sp.rpm), sp.pedal, sp.airTicks, sp.tyreSound[0], double(sp.tyreStrength[0]), sp.tyreSound[1], double(sp.tyreStrength[1]),
+                    if (SDL_getenv("L4S_SOUND_TRACE")) std::printf("SND rpm %.0f pedal %d air %d kind %d tyre %d %.2f %d %.2f siren %.1f m pan %.2f bend %d\n", double(sp.rpm), sp.pedal, sp.airTicks, sp.roadKind, sp.tyreSound[0], double(sp.tyreStrength[0]), sp.tyreSound[1], double(sp.tyreStrength[1]),
                                                                   sp.sirenDist2 < 0.f ? -1.0 : std::sqrt(double(sp.sirenDist2)), double(sp.sirenPan), sp.sirenBend);
                 }
                 steer = vehicle.steerAngle();

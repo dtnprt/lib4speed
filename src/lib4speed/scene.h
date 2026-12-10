@@ -118,6 +118,7 @@ struct Scene {
     std::vector<CarInstance> cars;
     std::vector<RoadPointData> road;
     std::vector<float> groundOrigins;     // 3 floats per ground triangle: the plane's origin point = vertex 1 of the quad (car+0x148 in the original), viewer coordinates; 0 0 0 with a zero normal = none
+    std::vector<uint8_t> groundRoadKind;  // NFS4: one byte per ground triangle, the road kind (car+0x1d8) = HS polyVroadData flags[4] & 0x1f, 255 = unknown
     std::vector<uint8_t> groundSurface;   // one byte per ground triangle: the original's surface type = FRD polyData.flags & 0x3f (index into the grip table), 255 = unknown
     std::vector<float> groundNormals;     // 3 floats per ground triangle: the original's stored plane normal (FRD vroad vector of the polygon, viewer coordinates), 0 0 0 = none
     std::vector<float> groundTriangles;   // the drivable surface (road and terrain polygons of the track blocks): 9 floats per triangle (3 x xyz)

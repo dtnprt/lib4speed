@@ -51,6 +51,8 @@ struct SoundParams {
     float carSpeed = 0.f;       // NFS4: the own car's speed in m/s (car+0x43c) for the wind voice
     float engineDamage = 0.f;   // NFS4: car+0x57c, 0..1 (above 0.5 the engine stutters and backfires); 0 with the damage option off
     bool horn = false;          // NFS4: the driver's horn (car+0x456 of the own car)
+    int roadKind = 1;           // NFS4: car+0x1d8, the road kind under the car (wind, bumps, impact ids)
+    int weatherSet = 0;         // NFS4: car+0xe0, 0 dry, 1 / 2 the wet surface records (0 in tunnels)
 };
 
 class SoundEngine {
@@ -138,6 +140,8 @@ private:
     Shot m_shots[kShots], m_shotQueue[kShots];
     int m_shotQueued = 0;
     void playShot(int sample, int bend, int vol, float pan, int channel = -1);   // channel >= 0: replaces the shot on that channel
+    std::atomic<int> m_windBend{64};   // NFS4: the wind's pitch (0x40, 0x18 on the rough road kinds)
+    int m_bumpCounter = 0;             // ticks between the road bumps
     std::atomic<int> m_hornVol{0};   // NFS4: the own horn: careng.bnk sample 3 on channel 0x10, looped while held
     TyreVoice m_hornVoice;
     int m_lastImpactSample = 0x63;   // (starts at 0x63): the impact sample of the last hit (avoids repeating it)

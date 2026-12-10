@@ -283,6 +283,7 @@ void Nfs3Vehicle::queryGround(physics::CarWorld& world)
         world.gripTick = physics::surfaceGrip(m_quads && m_quadCursor.valid() ? m_quads->quad(m_quadCursor).flags & 0x3f : typeAt(origin));
         const int under = typeAt(origin);
         m_underType = under;
+        if (m_ground) { const int k = m_ground->roadKind(origin.x, origin.z, origin.y, 0.9f + m_half[1]); m_roadKind = k >= 0 ? k : 1; }
         for (int i = 0; i < 4; ++i) world.wheelSurfaceGrip[size_t(i)] = physics::surfaceGrip(m_airCounter == 0 && m_wheelType[i] >= 0 ? m_wheelType[i] : under);
     }
     world.flag524 = m_cooldown;
