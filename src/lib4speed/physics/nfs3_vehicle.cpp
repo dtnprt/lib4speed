@@ -293,6 +293,16 @@ void Nfs3Vehicle::queryGround(physics::CarWorld& world)
     m_hint = m_sample.index;
 }
 
+/* a hit of the vroad wall fallback for the damage: the wall lies in direction wallG (game coordinates), the car's speed into it
+   stands for the impulse; the contact is the lower corner of the body box leading into the wall */
+void Nfs3Vehicle::vroadHit(const glm::vec3& wallG, float speedIn)
+{
+    if (!m_damageOn) return;
+    const glm::vec3 R0(m_axes[0], m_axes[1], m_axes[2]), R1(m_axes[3], m_axes[4], m_axes[5]), R2(m_axes[6], m_axes[7], m_axes[8]);
+    const float sx = glm::dot(R0, wallG) < 0.f ? -1.f : 1.f, sz = glm::dot(R2, wallG) < 0.f ? -1.f : 1.f;
+    noteHit(speedIn, m_originG + R0 * (sx * m_half[0]) - R1 * m_half[1] + R2 * (sz * m_half[2]), -wallG);
+}
+
 void Nfs3Vehicle::collideWalls()
 {
     if (!m_road || m_road->empty())
@@ -308,14 +318,14 @@ void Nfs3Vehicle::collideWalls()
         m_pos -= lft * (s.lateral - (s.distLeft - margin));
         m_originG = toGame(m_pos + m_up * m_half[1]);
         const float vl = glm::dot(v, lft);
-        if (vl > 0.f) { v -= lft * (vl * 1.35f); v *= 1.f - std::min(0.6f, 0.05f * vl); m_state.angularVelocity[1] += 0.012f * vl; m_impact = std::max(m_impact, vl); }
+        if (vl > 0.f) { v -= lft * (vl * 1.35f); v *= 1.f - std::min(0.6f, 0.05f * vl); m_state.angularVelocity[1] += 0.012f * vl; m_impact = std::max(m_impact, vl); vroadHit(toGame(lft), vl); }
     }
     else if (s.lateral < -(s.distRight - margin))
     {
         m_pos += lft * (-(s.lateral) - (s.distRight - margin));
         m_originG = toGame(m_pos + m_up * m_half[1]);
         const float vl = glm::dot(v, lft);
-        if (vl < 0.f) { v -= lft * (vl * 1.35f); v *= 1.f - std::min(0.6f, -0.05f * vl); m_state.angularVelocity[1] -= 0.012f * -vl; m_impact = std::max(m_impact, -vl); }
+        if (vl < 0.f) { v -= lft * (vl * 1.35f); v *= 1.f - std::min(0.6f, -0.05f * vl); m_state.angularVelocity[1] -= 0.012f * -vl; m_impact = std::max(m_impact, -vl); vroadHit(-toGame(lft), -vl); }
     }
     else
         return;

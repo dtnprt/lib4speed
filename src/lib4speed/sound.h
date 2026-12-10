@@ -132,11 +132,13 @@ private:
     void tickOpponents(const SoundParams& p);
     /* one-shot voices: a GEN.BNK sample played once: pitch bend (64 = its own), level 0..127, side -1..1. The main thread
        fills m_shotQueue under the stream lock, the mixer takes it over into m_shots */
-    struct Shot { int sample = -1, bend = 64, vol = 0; float pan = 0.f; double pos = 0.0; };
+    struct Shot { int sample = -1, bend = 64, vol = 0; float pan = 0.f; double pos = 0.0; int channel = -1; };
     static constexpr int kShots = 8;
     Shot m_shots[kShots], m_shotQueue[kShots];
     int m_shotQueued = 0;
-    void playShot(int sample, int bend, int vol, float pan);
+    void playShot(int sample, int bend, int vol, float pan, int channel = -1);   // channel >= 0: replaces the shot on that channel
+    int m_lastImpactSample = 0x63;   // (starts at 0x63): the impact sample of the last hit (avoids repeating it)
+    int impactSample(int strength, int id);   // for kind 5
     int oppRand() { m_oppRng = m_oppRng * 1103515245u + 12345u; return int((m_oppRng >> 16) & 0x7fff); }
     // the siren: wail (sample 0) for 240..359 ticks, yelp (sample 1) for 120..179, alternating while it sounds
     std::shared_ptr<SoundBank> m_siren;

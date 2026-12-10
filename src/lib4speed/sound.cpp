@@ -233,12 +233,46 @@ void SoundEngine::tickNfs4(const SoundParams& p, int bend, int throttle)
     }
 }
 
-void SoundEngine::playShot(int sample, int bend, int vol, float pan)
+void SoundEngine::playShot(int sample, int bend, int vol, float pan, int channel)
 {
     if (!m_sfx || vol <= 0) return;
     if (m_stream) SDL_LockAudioStream(m_stream);
-    if (m_shotQueued < kShots) m_shotQueue[m_shotQueued++] = Shot{sample, bend, std::min(vol, 127), pan, 0.0};
+    if (m_shotQueued < kShots) m_shotQueue[m_shotQueued++] = Shot{sample, bend, std::min(vol, 127), pan, 0.0, channel};
     if (m_stream) SDL_UnlockAudioStream(m_stream);
+}
+
+/* for kind 5 (impacts): the event id comes from the hit (walls: dword 7 of the road kind's surface record, 1 for plain
+   road; cars: 5 / 0xa / 9 by the other car's class), the strength is 0..127. Ids 1 and 7 pick by strength: > 80 0x21, > 22 0x22,
+   > 16 0x20, else 0x1d; the same sample as last time (other than 0x21) is swapped at random (odd / even: 0x22 -> 0x1d / 0x20, 0x20 -> 0x1d / 0x22,
+   0x1d -> 0x22 / 0x20). Other ids: 0xc 0x31..0x33, 0xd 0x30, 0x12 0x1e, 0x13 / 0xa 0x1d, 8 > 85 0x21 else 0x1e / 0x20, 0x14 one
+   0x24 0x22 0x20 0x25, 0x15 one of 0x36 0x1d 0x36 0x1e, 9 0x18 / 0x19. */
+int SoundEngine::impactSample(int strength, int id)
+{
+    int s = 0x1d;
+    switch (id)
+    {
+    case 0xc: s = 0x31 + oppRand() % 3; break;
+    case 0xd: s = 0x30; break;
+    case 0x12: s = 0x1e; break;
+    case 0x13: case 0xa: s = 0x1d; break;
+    case 8: s = strength > 0x55 ? 0x21 : (oppRand() & 1 ? 0x1e : 0x20); break;
+    case 0x14: { static const int t[4] = {0x24, 0x22, 0x20, 0x25}; s = t[oppRand() & 3]; break; }
+    case 0x15: { static const int t[4] = {0x36, 0x1d, 0x36, 0x1e}; s = t[oppRand() & 3]; break; }
+    case 9: s = 0x18 + (oppRand() & 1); break;
+    case 1: case 7:
+        s = strength > 0x50 ? 0x21 : strength > 0x16 ? 0x22 : strength > 0x10 ? 0x20 : 0x1d;
+        if (s == m_lastImpactSample && s != 0x21)
+        {
+            const bool odd = oppRand() & 1;
+            if (s == 0x22) s = odd ? 0x1d : 0x20;
+            else if (s == 0x20) s = odd ? 0x1d : 0x22;
+            else s = odd ? 0x22 : 0x20;
+        }
+        break;
+    default: break;
+    }
+    m_lastImpactSample = s;
+    return s;
 }
 
 int SoundEngine::loadOpponentBank(const std::string& carDir)
@@ -419,7 +453,21 @@ void SoundEngine::set(const SoundParams& p, float dt)
 {
     m_rpm = p.rpm; m_redline = std::max(1000.f, p.redline); m_throttle = p.throttle; m_speed = p.speed; m_slide = p.tyreSlide;
     m_master = p.master; m_cyl = p.cylinders; m_air = p.airborne;
-    if (p.impact > 0.f) m_impactPending = std::max(m_impactPending.load(), p.impact);
+    if (p.impact > 0.f && !(m_nfs4 && m_sfx)) m_impactPending = std::max(m_impactPending.load(), p.impact);   // the NFS3 synthesised knock
+    if (m_nfs4 && m_sfx && p.impact > 5.f)
+    {   /* NFS4 hit effects (car tick): an impulse above 5 adds a kind 5 sound event of strength impulse / 4 (16.16), id 1 (the
+           plain road's wall; road kinds not ported); for the one-shot channel: strength * 127 / 0xa0000 (max 127) picks the
+           sample, the volume is the distance term only, pitch 64, channel 0x1f (a new hit replaces the old one); level
+           95 * effects volume * v >> 14 */
+        const int fixed = int(std::min(double(p.impact) * 0.25 * 65536.0, 2.0e9));
+        const int strength = std::min(int(int64_t(fixed) * 127 / 0xa0000), 127);
+        const int dist = p.interior ? 0 : int(std::max(0.f, p.listenerDist));
+        constexpr int range = 0x15f9;
+        const int near = dist * dist < range ? (range - dist * dist) * 127 / range : 0;
+        const int smp = impactSample(strength, 1);
+        if (std::getenv("L4S_SOUND_TRACE")) std::printf("IMPACT %.2f strength %d sample 0x%x vol %d\n", double(p.impact), strength, smp, 95 * 127 * near >> 14);
+        playShot(smp, 64, 95 * 127 * near >> 14, 0.f, 0x1f);
+    }
     // the engine voice, at the game's tick rate
     m_tickClock += std::min(dt, 0.25f);
     while (m_tickClock >= 1.f / 64.f)
@@ -709,12 +757,17 @@ void SoundEngine::render(float* out, int frames)
         }
     }
     for (int q = 0; q < m_shotQueued; ++q)
-    {   // new one-shots take a free voice, else the oldest one
-        int best = 0;
-        for (int v = 0; v < kShots; ++v)
+    {   // new one-shots take their channel's voice, a free one, else the oldest one
+        int best = -1;
+        for (int v = 0; v < kShots && best < 0; ++v)
+            if (m_shotQueue[q].channel >= 0 && m_shots[v].sample >= 0 && m_shots[v].channel == m_shotQueue[q].channel) best = v;
+        for (int v = 0; v < kShots && best < 0; ++v)
+            if (m_shots[v].sample < 0) best = v;
+        if (best < 0)
         {
-            if (m_shots[v].sample < 0) { best = v; break; }
-            if (m_shots[v].pos > m_shots[best].pos) best = v;
+            best = 0;
+            for (int v = 1; v < kShots; ++v)
+                if (m_shots[v].pos > m_shots[best].pos) best = v;
         }
         m_shots[best] = m_shotQueue[q];
     }

@@ -212,6 +212,7 @@ private:
     struct Hit { float strength = 0.f; glm::vec3 point{0.f}, normal{0.f}; };
     Hit m_hit;
     void noteHit(float impulse, const glm::vec3& point, const glm::vec3& normal);
+    void vroadHit(const glm::vec3& wallG, float speedIn);
     void applyDamage(const glm::vec3& originG);   // car_damage_update
     glm::vec3 m_deepest{0.f};   // the corner contactDeepest pushed last
     bool m_damageOn = false, m_rearEngine = false;
