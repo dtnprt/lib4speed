@@ -50,6 +50,7 @@ struct SoundParams {
     int startIn = 0;            // ticks until the green light (> 0: the countdown, the opponents rev on the grid)
     float carSpeed = 0.f;       // NFS4: the own car's speed in m/s (car+0x43c) for the wind voice
     float engineDamage = 0.f;   // NFS4: car+0x57c, 0..1 (above 0.5 the engine stutters and backfires); 0 with the damage option off
+    bool horn = false;          // NFS4: the driver's horn (car+0x456 of the own car)
 };
 
 class SoundEngine {
@@ -137,6 +138,8 @@ private:
     Shot m_shots[kShots], m_shotQueue[kShots];
     int m_shotQueued = 0;
     void playShot(int sample, int bend, int vol, float pan, int channel = -1);   // channel >= 0: replaces the shot on that channel
+    std::atomic<int> m_hornVol{0};   // NFS4: the own horn: careng.bnk sample 3 on channel 0x10, looped while held
+    TyreVoice m_hornVoice;
     int m_lastImpactSample = 0x63;   // (starts at 0x63): the impact sample of the last hit (avoids repeating it)
     int impactSample(int strength, int id);   // for kind 5
     int oppRand() { m_oppRng = m_oppRng * 1103515245u + 12345u; return int((m_oppRng >> 16) & 0x7fff); }

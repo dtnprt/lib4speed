@@ -53,7 +53,7 @@ static bool savePng(Backend& backend, const std::string& file)
 
 // Offline measurements of the driving model on a synthetic straight road (no window needed): acceleration, top speed, braking, steady turning.
 
-/* gamepad: the first connected pad drives the car (left stick steers, triggers = throttle/brake, A = handbrake, Y = respawn); the keyboard works at the same time */
+/* gamepad: the first connected pad drives the car (left stick steers, triggers = throttle/brake, A = handbrake, X = horn, Y = respawn); the keyboard works at the same time */
 struct PadInput {
     SDL_Gamepad* pad = nullptr;
     void update()
@@ -604,6 +604,7 @@ int main(int argc, char* argv[])
     bool hudOn = true;
     bool overlayOn = SDL_getenv("L4S_OVERLAY") != nullptr;   // F1: all information of the engine on the screen
     VehicleInput lastInput;
+    bool hornHeld = false;   // the driver's horn this frame
     float fpsSmooth = 60.f;
     glm::vec3 camDir(0, 0, 1);
     if (!noDrive && !scene.road.empty() && !scene.cars.empty() && !scene.cars[0].specPath.empty())
@@ -744,6 +745,7 @@ int main(int argc, char* argv[])
                 SDL_Scancode code = SDL_SCANCODE_UNKNOWN;
                 if (k == "UP") code = SDL_SCANCODE_UP; else if (k == "DOWN") code = SDL_SCANCODE_DOWN; else if (k == "LEFT") code = SDL_SCANCODE_LEFT;
                 else if (k == "RIGHT") code = SDL_SCANCODE_RIGHT; else if (k == "SPACE") code = SDL_SCANCODE_SPACE;
+                else if (k.size() == 1 && k[0] >= 'A' && k[0] <= 'Z') code = SDL_Scancode(SDL_SCANCODE_A + (k[0] - 'A'));   // a letter key, e.g. N (horn)
                 script.push_back({code, float(std::atof(item.c_str() + colon + 1)), float(std::atof(item.c_str() + dash + 1))});
             }
             pos0 = end + 1;
@@ -849,6 +851,7 @@ int main(int argc, char* argv[])
                 in.brake = (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN]) ? 1.f : 0.f;
                 in.steer = ((keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT]) ? 1.f : 0.f) - ((keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT]) ? 1.f : 0.f);
                 in.handbrake = keys[SDL_SCANCODE_SPACE] ? 1.f : 0.f;
+                hornHeld = keys[SDL_SCANCODE_N];   // N (gamepad X): the horn
                 in.gearUp = gearUpPressed; in.gearDown = gearDownPressed; in.reset = resetPressed;
                 padInput.update();
                 if (padInput.pad)
@@ -859,6 +862,7 @@ int main(int argc, char* argv[])
                     if (gas > in.throttle) in.throttle = gas;            // the larger of keyboard and pad
                     if (brk > in.brake) in.brake = brk;
                     if (SDL_GetGamepadButton(padInput.pad, SDL_GAMEPAD_BUTTON_SOUTH)) in.handbrake = 1.f;
+                    if (SDL_GetGamepadButton(padInput.pad, SDL_GAMEPAD_BUTTON_WEST)) hornHeld = true;
                     static bool yWas = false;
                     const bool y = SDL_GetGamepadButton(padInput.pad, SDL_GAMEPAD_BUTTON_NORTH);
                     if (y && !yWas) in.reset = true;
@@ -944,6 +948,7 @@ int main(int argc, char* argv[])
                     sp.pedal = vehicle.pedalByte(); sp.airTicks = vehicle.airTicks();
                     sp.carSpeed = std::fabs(vehicle.speed());
                     sp.engineDamage = vehicle.damage()[9];
+                    sp.horn = hornHeld;
                     {   // the listener of the NFS4 engine tables: the camera of the last frame
                         const glm::vec3 d = vehicle.position() - pos;
                         const float len = glm::length(d);

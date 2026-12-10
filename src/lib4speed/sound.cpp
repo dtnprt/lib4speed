@@ -181,6 +181,10 @@ void SoundEngine::tickNfs4(const SoundParams& p, int bend, int throttle)
         w = w * term >> 7;
         m_windVol = (level + 25) * engineVolume * w >> 14;
     }
+    /* the own horn (while car+0x456 is set): careng.bnk sample 3 (0x7f of GEN.BNK with the flags 0xc0,
+       not ported) on channel 0x10 (0x11 for the second player), volume the distance term, pitch 64 * Doppler (64 for the own
+       car), level 80 * engine volume * v >> 14; stops it on release */
+    m_hornVol = p.horn ? 80 * engineVolume * near >> 14 : 0;
     // the rpm index: k * (rpm - idle / 2) * 512 / (150 * redline), k = 115
     const int rpm = int(p.rpm), idle = int(p.idleRpm), redline = std::max(1, int(p.redline));
     int index = std::min(std::max(115 * ((rpm - (idle >> 1)) << 9) / ((redline + (redline >> 1)) * 100), 0), 0x1ff);
@@ -794,6 +798,39 @@ void SoundEngine::render(float* out, int frames)
                 out[2 * i + c] += (x0 + (x1 - x0) * f) * (1.f / 32768.f) * gain * side[c] * 1.41421356f;
             }
             sh.pos += step;
+        }
+    }
+    if (m_n4Bank && m_n4Bank->sounds.size() > 3 && !m_n4Bank->sounds[3].zones.empty())
+    {   // the own horn: careng.bnk sample 3, looped while held, from the start each time
+        const SoundZone& z = m_n4Bank->sounds[3].zones[0];
+        TyreVoice& hv = m_hornVoice;
+        const int vol = m_hornVol.load();
+        if (vol <= 0) hv.sample = -1;
+        else
+        {
+            if (hv.sample != 3) { hv.sample = 3; hv.pos = 0.0; }
+            const float gain = float(vol) / 127.f * float(z.volume) / 127.f * master * 0.5f;
+            const double step = std::exp2(double(z.baseCents) / 1200.0) * double(z.rate) / double(kRate);
+            const int frames0 = int(z.pcm.size()) / z.channels;
+            const int loopEnd = z.loopEnd >= 0 ? std::min(z.loopEnd, frames0 - 1) : frames0 - 1;
+            for (int i = 0; i < frames; ++i)
+            {
+                if (hv.pos > double(loopEnd))
+                {
+                    if (z.loopStart < 0) break;
+                    hv.pos -= double(loopEnd + 1 - z.loopStart);
+                }
+                const int k = int(hv.pos);
+                const float f = float(hv.pos - k);
+                const int k1 = k + 1 > loopEnd ? (z.loopStart >= 0 ? z.loopStart : k) : k + 1;
+                for (int c = 0; c < 2; ++c)
+                {
+                    const int ch = z.channels == 2 ? c : 0;
+                    const float x0 = z.pcm[size_t(k * z.channels + ch)], x1 = z.pcm[size_t(k1 * z.channels + ch)];
+                    out[2 * i + c] += (x0 + (x1 - x0) * f) * (1.f / 32768.f) * gain;
+                }
+                hv.pos += step;
+            }
         }
     }
     if (m_nfs4 && m_sfx && !m_sfx->sounds.empty() && !m_sfx->sounds[0].zones.empty())
