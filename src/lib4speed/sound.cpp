@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include "physics/original_data.h"
+#include "nfs4_exe.h"
 
 #include <SDL3/SDL.h>
 
@@ -66,9 +67,37 @@ bool SoundEngine::loadCar(const std::string& carDir)
     return true;
 }
 
+/* NFS4: the serial number of a car (carp.txt in CAR.VIV, the value of "Serial Number(0)"); -1 without one */
+static int nfs4CarSerial(const std::string& carDir)
+{
+    const std::vector<uint8_t> carp = readFromViv(carDir + "/CAR.VIV", "carp.txt");
+    const std::string text(carp.begin(), carp.end());
+    const size_t key = text.find("(0)");
+    if (key == std::string::npos) return -1;
+    const size_t line = text.find('\n', key);
+    if (line == std::string::npos) return -1;
+    const int v = std::atoi(text.c_str() + line + 1);
+    return v >= 0 && v < 50 ? v : -1;
+}
+
+/* the per car engine levels of nfs4.exe by serial number (index = car info +0x31c, taken to be the serial):
+    the own car, a car as an opponent (ocareng.bnk); 70 for most, e.g. 100 for the F50 */
+int SoundEngine::nfs4Level(const std::string& carDir, bool opponent) const
+{
+    const int serial = nfs4CarSerial(carDir);
+    return serial >= 0 && m_levels[opponent][serial] > 0 ? m_levels[opponent][serial] : 70;
+}
+
 bool SoundEngine::loadNfs4Car(const std::string& carDir)
 {
     const std::string viv = carDir + "/CAR.VIV";
+    {
+        Nfs4Exe exe;
+        if (exe.load(carDir))
+            for (int t = 0; t < 2; ++t)
+                if (const uint8_t* lv = exe.at(t ? 0x5aea8c : 0x5ae9c4, 50 * 4))
+                    for (int i = 0; i < 50; ++i) { int32_t v; std::memcpy(&v, lv + 4 * i, 4); m_levels[t][i] = v > 0 && v <= 127 ? v : 70; }
+    }
     auto bank = std::make_shared<SoundBank>();
     std::vector<uint8_t> tables[2] = {readFromViv(viv, "careng.ctb"), readFromViv(viv, "careng.ltb")};   // table 0 = ctb, 1 = ltb
     if (!bank->load(readFromViv(viv, "careng.bnk"))) return false;
@@ -166,6 +195,8 @@ bool SoundEngine::loadNfs4Car(const std::string& carDir)
     }
     if (m_stream) SDL_LockAudioStream(m_stream);
     m_n4Bank = bank;
+    m_carLevel = nfs4Level(carDir, false);
+    SDL_Log("sound: engine level %d (serial %d)", m_carLevel, nfs4CarSerial(carDir));
     m_n4Table[0] = std::move(tables[0]); m_n4Table[1] = std::move(tables[1]);
     std::memcpy(m_n4Gain, gain, 128);
     for (int j = 0; j < 16; ++j) { m_n4On[j] = false; m_n4Vol[j] = 0; m_n4Run[j] = 0; m_n4Sample[j] = int8_t(m_n4Table[j >> 3][0x20 + size_t(j & 7)]); }
@@ -184,7 +215,7 @@ void SoundEngine::tickNfs4(const SoundParams& p, int bend, int throttle)
     constexpr int range = 0x15f9;                        // 75 m squared
     const int near = dist2 < range ? (range - dist2) * 127 / range : 0;
     const int loud = 127 * std::min(std::max((bend + 0x28) * near / 128, 0), 127) >> 7;
-    const int level = std::min(std::max(p.carLevel, 0), 127);
+    const int level = std::min(std::max(m_carLevel, 0), 127);
     int extra = 0;                                        // closer than 7 m the engine gains up to half its level, inside all of the rest
     if (p.interior) extra = 127 - level;
     else if (dist2 > 0 && dist2 <= 0x31) extra = (level >> 1) * (0x31 - dist2) / 0x31;
@@ -359,6 +390,9 @@ int SoundEngine::loadOpponentBank(const std::string& carDir)
     if (m_stream) SDL_LockAudioStream(m_stream);
     m_oppBankDirs.push_back(carDir);
     m_oppBanks.push_back(bank);
+    m_oppLevel.resize(m_oppBanks.size(), 70);
+    m_oppLevel.back() = nfs4Level(carDir, true);
+    SDL_Log("sound: opponent %s level %d (serial %d)%s", carDir.c_str(), m_oppLevel.back(), nfs4CarSerial(carDir), bank ? "" : ", GENOCAR.BNK");
     if (m_stream) SDL_UnlockAudioStream(m_stream);
     return bank ? int(m_oppBanks.size()) - 1 : m_genocarBank;   // without ocareng.bnk GENOCAR.BNK
 }
@@ -418,7 +452,7 @@ void SoundEngine::tickOpponents(const SoundParams& p)
             if (hv <= 0 || hbank < 0) m_oppSample[h] = -1;
             else
             {
-                m_oppVol[h] = (c->police ? 95 : 70 + 10) * 127 * hv >> 14;
+                m_oppVol[h] = (c->police ? 95 : oppLevel(c->bank) + 10) * 127 * hv >> 14;
                 m_oppBend[h] = std::min(std::max(int((int64_t(64) * c->doppler) >> 16), 0), 127);
                 m_oppPan[h] = std::min(std::max(c->pan, -1.f), 1.f);
                 m_oppBank[h] = hbank;
@@ -490,8 +524,8 @@ void SoundEngine::tickOpponents(const SoundParams& p)
         }
         v = std::min(std::max(v, 0), 127);
         if (v == 0 || (c->police && m_genBank < 0)) { m_oppSample[s] = -1; continue; }
-        constexpr int fxVolume = 127, oppLevel = 70;   // (the options), [car]
-        m_oppVol[s] = (c->police ? 95 : oppLevel + 10) * fxVolume * v >> 14;
+        constexpr int fxVolume = 127;   // (the options)
+        m_oppVol[s] = (c->police ? 95 : oppLevel(c->bank) + 10) * fxVolume * v >> 14;   // [serial]
         m_oppBend[s] = std::min(std::max(int((int64_t(bend) * c->doppler) >> 16), 0), 127);
         m_oppPan[s] = std::min(std::max(c->pan, -1.f), 1.f);
         m_oppBank[s] = c->police ? m_genBank : c->bank;   // police: bank slot 2 (GEN.BNK) by the channel table

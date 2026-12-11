@@ -38,7 +38,6 @@ struct SoundParams {
     bool interior = false;
     float listenerDist = 0.f;
     float listenerBehind = 0.f;
-    int carLevel = 70;
     /* NFS4: the other cars' engines: per car the squared distance in metres to the listener (the player's car),
        its side (-1 left .. 1 right), the Doppler factor of (16.16: 220 / (220 + receding speed)), rpm, redline (perf+0x178),
        speed in m/s, the bank of loadOpponentBank (-1: none), whether it is a police car (car+0x1f8 bit 0x10) and its horn sounds
@@ -135,6 +134,11 @@ private:
     std::atomic<float> m_oppPan[kOppVoices] = {};
     struct OppVoice { int bank = -1, sample = -1; double pos = 0.0; };
     OppVoice m_oppVoice[kOppVoices];
+    int m_levels[2][50] = {};   // NFS4: of nfs4.exe, the engine levels of a car (own / as an opponent) by serial
+    int m_carLevel = 70;        // the own car's level
+    std::vector<int> m_oppLevel;   // per m_oppBanks entry: its car's opponent level (70 for GEN.BNK / GENOCAR.BNK)
+    int oppLevel(int bank) const { return bank >= 0 && size_t(bank) < m_oppLevel.size() ? m_oppLevel[size_t(bank)] : 70; }
+    int nfs4Level(const std::string& carDir, bool opponent) const;
     int m_genocarBank = -1;   // NFS4: DATA/AUDIO/SFX/GENOCAR.BNK in m_oppBanks, the bank of cars without ocareng.bnk (traffic)
     int m_genBank = -1;   // NFS4: DATA/AUDIO/SFX/GEN.BNK in m_oppBanks (bank slot 2 of the original: wind, police, horns 0xa / 0xb)
     bool m_nfs4 = false;  // NFS4 levels for the tyre channels
