@@ -1,4 +1,5 @@
 #include "particles.h"
+#include "nfs4_exe.h"
 #include "physics/original_data.h"
 
 #include <algorithm>
@@ -31,37 +32,9 @@ Particles::TypeView Particles::typeOf(int t) const
 
 bool Particles::setNfs4Types(const std::string& trackFolder)
 {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    const fs::path game = fs::canonical(fs::path(trackFolder), ec).parent_path().parent_path().parent_path();
-    fs::path exe;
-    for (const auto& e : fs::directory_iterator(game, ec))
-    {
-        std::string n = e.path().filename().string();
-        for (char& ch : n) ch = char(std::tolower(static_cast<unsigned char>(ch)));
-        if (n == "nfs4.exe") exe = e.path();
-    }
-    if (exe.empty()) return false;
-    std::ifstream f(exe, std::ios::binary);
-    std::vector<uint8_t> img((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    if (img.size() < 0x400) return false;
-    uint32_t pe; std::memcpy(&pe, img.data() + 0x3c, 4);
-    if (size_t(pe) + 0x200 > img.size() || std::memcmp(img.data() + pe, "PE\0\0", 4) != 0) return false;
-    uint16_t sections, optSize; std::memcpy(&sections, img.data() + pe + 6, 2); std::memcpy(&optSize, img.data() + pe + 20, 2);
-    uint32_t imageBase; std::memcpy(&imageBase, img.data() + pe + 24 + 28, 4);
-    auto at = [&](uint32_t address, size_t bytes) -> const uint8_t* {
-        for (uint16_t s = 0; s < sections; ++s)
-        {
-            const uint8_t* hd = img.data() + pe + 24 + optSize + 40 * s;
-            uint32_t va, rawSize, raw; std::memcpy(&va, hd + 12, 4); std::memcpy(&rawSize, hd + 16, 4); std::memcpy(&raw, hd + 20, 4);
-            va += imageBase;
-            if (raw != 0 && address >= va && address + bytes <= va + rawSize && raw + (address - va) + bytes <= img.size()) return img.data() + raw + (address - va);
-        }
-        return nullptr;
-    };
-    const uint8_t* names = at(0x598e15, 14);   // the track names: the nfs4.exe these addresses were taken from
-    const uint8_t* table = at(0x5bf310, size_t(kParticleTypes) * 0x90);
-    if (!names || std::memcmp(names, "Hills\0Germany", 14) != 0 || !table) return false;
+    Nfs4Exe exe;
+    const uint8_t* table = exe.load(trackFolder) ? exe.at(0x5bf310, size_t(kParticleTypes) * 0x90) : nullptr;
+    if (!table) return false;
     m_types.assign(size_t(kParticleTypes), {});
     for (int t = 0; t < kParticleTypes; ++t) std::memcpy(m_types[size_t(t)].data(), table + 0x90 * size_t(t) + 4, 0x80);
     return true;
@@ -143,7 +116,7 @@ Particles::Particle* Particles::spawn(int type, const glm::vec3& pos, float scal
     return p;
 }
 
-void Particles::emitWheel(int type, const glm::vec3& pos, const glm::vec3& carVel, const glm::vec3& right, bool leftSide, float speed, int tick, bool raining)
+void Particles::emitWheel(int type, const glm::vec3& pos, const glm::vec3& carVel, const glm::vec3& right, bool leftSide, float speed, int tick, bool raining, bool front)
 {
 
     if (!m_enabled || type <= 0 || type >= typeCount()) return;
@@ -151,12 +124,14 @@ void Particles::emitWheel(int type, const glm::vec3& pos, const glm::vec3& carVe
     const TypeView T = typeOf(type);
     float scale = 1.f;
     if (T.f(0xc) != 0.f) scale = std::min(std::fabs(speed) / T.f(0xc), 1.f);
+    glm::vec3 at = pos;
+    if (front && !m_types.empty()) { scale *= 0.5f; at -= carVel * (1.f / 32.f); }   // (not ported: + 0.5 on the rear wheels while car+0x4e4)
     const float len = glm::length(carVel);
     const glm::vec3 dir = len > 0.f ? carVel / len : glm::vec3(0.f);
     const glm::vec3 side = leftSide ? -right : right;
     const float sign = leftSide ? -1.f : 1.f;
     for (int n = 0; n < T.i(0); ++n)
-        if (Particle* p = spawn(type, pos, scale, dir, side, carVel * 0.5f, tick))
+        if (Particle* p = spawn(type, at, scale, dir, side, carVel * 0.5f, tick))
             p->spin *= sign;
 }
 

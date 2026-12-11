@@ -52,6 +52,9 @@ public:
     glm::vec3 halfSize() const { return glm::vec3(m_half[0], m_half[1], m_half[2]); }   // the body box (x across, y up, z along)
     /* NFS4: the track's virtual road; the car follows its slice (car+0xf8) for the covered road and the wall kinds of hits */
     void setNfs4Vroad(const Nfs4Vroad* v) { m_vroad4 = v; m_slice4 = -1; }
+    /* NFS4: the surface records of nfs4.exe (3 weather sets x 24 road kinds, the NFS III layout); the wheels then look
+       them up by the road kind under each wheel instead of the NFS III polygon type */
+    void setNfs4Surfaces(const physics::OriginalData::TyreSound* table) { m_surf4 = table; }
     int nfs4Slice() const { return m_slice4; }
     /* NFS4 hit effects (car tick): every tick's strongest hit above 5, game coordinates. kind = the original's type:
        0x3xxxx road contact | road kind, 0x4xxxx vroad wall | the slice's side kind, 0x5xxxx another car (sub 0: no class), 0x6xxxx object */
@@ -227,6 +230,8 @@ private:
     Hit m_hit;
     std::vector<HitEffect> m_hitEffects;
     const Nfs4Vroad* m_vroad4 = nullptr;
+    const physics::OriginalData::TyreSound* m_surf4 = nullptr;   // [3][24]
+    int m_wheelKind[4] = {1, 1, 1, 1};   // NFS4: the road kind under each wheel (car+0x32c record byte 8 & 0x1f, 1 without one)
     int m_slice4 = -1;
     void noteHit(float impulse, const glm::vec3& point, const glm::vec3& normal, uint32_t kind);
     void vroadHit(const glm::vec3& wallG, float speedIn);

@@ -11,6 +11,7 @@
 #include "particles.h"
 #include "sound.h"
 #include "nfs4_vroad.h"
+#include "nfs4_exe.h"
 #include "road.h"
 #include "scene.h"
 #include "parity.h"
@@ -573,6 +574,7 @@ int main(int argc, char* argv[])
     constexpr float kNfs4Countdown = 3.f;   // s before the start (NFS4 races)
     physics::Nfs4AiRace nfs4Ai;          // NFS4 tracks: the ported NFS4 AI (brain, motion)
     Nfs3Vehicle::HitEffect playerHit{};   // NFS4: the own car's strongest hit of the frame (impact sound)
+    std::vector<physics::OriginalData::TyreSound> nfs4Surfaces;   // NFS4: the surface records of nfs4.exe (3 x 24)
     Nfs4Vroad nfs4Vroad;                 // NFS4 tracks: the virtual road the cars follow their slices on (covered road, wall kinds of hits)
     int nfs4Track = -1;                  // the game's track number (bridge rumble, no road bumps on Empire)
     bool useNfs4Ai = false;
@@ -632,6 +634,22 @@ int main(int argc, char* argv[])
             ground.build(scene.groundTriangles, scene.groundNormals, scene.groundSurface, scene.groundOrigins);
             ground.setRoadKinds(scene.groundRoadKind);
             if (nfs4) { nfs4Vroad.load(trackDir); nfs4Track = Nfs4Vroad::trackNumber(std::filesystem::path(trackDir).filename().string()); }
+            if (nfs4)
+            {   // the surface records (weather set * 864 + road kind * 36, the NFS III fields)
+                Nfs4Exe exe;
+                if (const uint8_t* t = exe.load(trackDir) ? exe.at(0x5bfe00, 3 * 24 * 0x24) : nullptr)
+                {
+                    nfs4Surfaces.resize(3 * 24);
+                    for (size_t i = 0; i < nfs4Surfaces.size(); ++i)
+                    {
+                        const uint8_t* e = t + i * 0x24;
+                        auto& o = nfs4Surfaces[i];
+                        std::memcpy(&o.slideMin, e, 4); std::memcpy(&o.speedMin, e + 4, 4); std::memcpy(&o.speedRange, e + 8, 4);
+                        std::memcpy(&o.rolling, e + 0xc, 4); std::memcpy(&o.marks, e + 0x10, 4);
+                        o.skidSound = e[0x1c]; o.rollSound = e[0x20];
+                    }
+                }
+            }
             soundRedline = float(spec.redlineRpm);
             soundIdle = float(spec.minRpm);
             if (sound.active() || SDL_getenv("L4S_SOUND_DUMP"))
@@ -639,6 +657,7 @@ int main(int argc, char* argv[])
             vehicle.setManualGearbox(manual || getenv("L4S_MANUAL") != nullptr);
             vehicle.init(spec, &road, road.point(0).position, road.point(0).forward, &ground);
             if (nfs4 && !nfs4Vroad.empty()) vehicle.setNfs4Vroad(&nfs4Vroad);
+            if (!nfs4Surfaces.empty()) vehicle.setNfs4Surfaces(nfs4Surfaces.data());
             if (nfs4 && !SDL_getenv("L4S_NO_DAMAGE")) vehicle.enableNfs4Damage(false);   // L4S_NO_DAMAGE: the damage option off (1); the engine position (car record 0x3b9) is not known yet: front
             trackQuads.set(scene.trackQuads, scene.trackSlices);
             trackQuads.setObjects(scene.trackObjects);
@@ -687,6 +706,7 @@ int main(int argc, char* argv[])
                 const glm::vec3 lft = glm::normalize(glm::cross(rp.up, rp.forward));
                 ov->init(os, &road, rp.position + lft * (((i - 1) % 2) ? -2.8f : 2.8f), rp.forward, &ground);
                 if (nfs4 && !nfs4Vroad.empty()) ov->setNfs4Vroad(&nfs4Vroad);
+                if (!nfs4Surfaces.empty()) ov->setNfs4Surfaces(nfs4Surfaces.data());
                 ov->setTrackQuads(&trackQuads);
                 ov->setWeather(getenv("L4S_WEATHER") ? std::atoi(getenv("L4S_WEATHER")) : weather < 0 ? trackWeatherType(trackDir) : weather);
                 ov->setEarlierCars(earlier);
@@ -948,7 +968,7 @@ int main(int argc, char* argv[])
                         for (int w = 0; w < car.wheels && w < 4; ++w)
                             if (car.wheelFront[w] == front && (car.wheelCentre[w][0] > 0.f) == leftSide)
                                 at = glm::vec3(placement * glm::vec4(car.wheelCentre[w][0], car.wheelCentre[w][1] - car.wheelRadius[w], car.wheelCentre[w][2], 1.f));
-                        particles.emitWheel(e.type, at, vehicle.velocity(), right, leftSide, e.speed, e.tick, vehicle.weather() != 0);
+                        particles.emitWheel(e.type, at, vehicle.velocity(), right, leftSide, e.speed, e.tick, vehicle.weather() != 0, front);
                     }
                 }
                 {   /* NFS4 hit effects (when the car is in a visible slice car+0x90c: here always): vroad walls 0x4xxxx one particle

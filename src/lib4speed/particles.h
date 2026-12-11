@@ -29,7 +29,8 @@ public:
     bool enabled() const { return m_enabled; }
     /* a wheel throws particles of `type` at `pos`; carVel = the car's velocity, right = the car's right axis,
        leftSide = wheel 0 or 3 (the side direction and the spin turn round), rear = wheel 2 or 3, speed = car+0xb8, tick = the car's 32 Hz tick */
-    void emitWheel(int type, const glm::vec3& pos, const glm::vec3& carVel, const glm::vec3& right, bool leftSide, float speed, int tick, bool raining);
+    /* front: NFS4 (with the NFS4 types) throws half as much from the front wheels, from a tick further back */
+    void emitWheel(int type, const glm::vec3& pos, const glm::vec3& carVel, const glm::vec3& right, bool leftSide, float speed, int tick, bool raining, bool front = false);
     /* NFS4: one particle of `type` at `pos` (wall, object and car hits); the spin turns a random way. Type 10 not in the rain */
     void emitAt(int type, const glm::vec3& pos, int tick, bool raining);
     /* NFS4: the spark shower of a hit at `pos`: type 3, its count (fewer below 20 m/s), along the car's velocity and away

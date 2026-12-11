@@ -286,6 +286,7 @@ int SoundEngine::impactSample(int strength, int id)
     {
     case 0xc: s = 0x31 + oppRand() % 3; break;
     case 0xd: s = 0x30; break;
+    case 0xb: s = 0x63; break;   // the weather bank's sample 1
     case 0x12: s = 0x1e; break;
     case 0x13: case 0xa: s = 0x1d; break;
     case 8: s = strength > 0x55 ? 0x21 : (oppRand() & 1 ? 0x1e : 0x20); break;
@@ -552,7 +553,9 @@ void SoundEngine::set(const SoundParams& p, float dt)
             if (p.tyreSound[a] == 0) { m_tyreStarted[a] = -1; m_tyreSample[a] = -1; continue; }   // the voice stops
             int sample = 0x2c;
             switch (p.tyreSound[a]) { case 1: sample = 0x2a; break; case 2: sample = 0x2f; break; case 3: sample = 0x2d; break; case 4: sample = 0x2e; break;
-                                      case 7: sample = 0x29; break; case 14: sample = 0x2b; break; default: break; }
+                                      case 7: sample = 0x29; break; case 14: sample = 0x2b; break;
+                                      case 16: sample = 0x2b; break;   // NFS4: id 0x10 (snow) 0x2b, 0x11 and the rest 0x2c
+                                      default: break; }
             const int fixed = int(std::lrint(double(std::min(std::max(p.tyreStrength[a], 0.f), 10.f)) * 65536.0));
             if (fixed <= 0) { m_tyreStarted[a] = -1; m_tyreSample[a] = -1; continue; }
             const int v = std::min(int(int64_t(fixed) * 127 / 0xa0000), 127);

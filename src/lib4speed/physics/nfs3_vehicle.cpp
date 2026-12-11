@@ -822,9 +822,15 @@ void Nfs3Vehicle::wheelQueries(const glm::vec3& originG)
     for (int i = 0; i < 4; ++i)
     {
         m_wheelType[i] = -1;
+        const glm::vec3 p = base + R0 * (at[i][0] * m_half[0]) + R2 * (at[i][1] * m_half[2]);
+        if (m_surf4 && m_ground)
+        {   // NFS4: the road kind of the polygon under the wheel
+            const glm::vec3 pv = toGame(p);
+            const int k = m_ground->roadKind(pv.x, pv.z, pv.y, 0.9f);
+            m_wheelKind[i] = k >= 0 ? (k & 0x1f) : 1;
+        }
         if (!m_quads || !m_quadCursor.valid())
             continue;
-        const glm::vec3 p = base + R0 * (at[i][0] * m_half[0]) + R2 * (at[i][1] * m_half[2]);
         const TrackQuads::Query q = m_quads->query(m_quadCursor, p);
         if (q.found)
             m_wheelType[i] = m_quads->quad(q.at).flags & 0x3f;
@@ -1265,17 +1271,20 @@ void Nfs3Vehicle::tyreSoundTick()
         // the slide of the axle: the front one x 7.5, each 0..10
         const double slide = w < 2 ? double(m_state.slideFront) * 7.5 : double(m_state.slideRear);
         strength[w] = float(std::min(std::max(slide, 0.0), 10.0));
-        const int surface = m_wheelType[w] >= 0 ? m_wheelType[w] : m_underType;
+        const int surface = m_surf4 ? m_wheelKind[w] : m_wheelType[w] >= 0 ? m_wheelType[w] : m_underType;   // NFS4: the wheel's road kind
         if (surface < 0) continue;
-        const physics::OriginalData::TyreSound& marksRow = physics::originalData().tyreSound[row][surface & 0xf];
+        auto record = [&](int s) -> const physics::OriginalData::TyreSound& {
+            return m_surf4 ? m_surf4[row * 24 + std::min(s, 23)] : physics::originalData().tyreSound[row][std::min(s, 15)];
+        };
+        const physics::OriginalData::TyreSound& marksRow = m_surf4 ? record(surface) : physics::originalData().tyreSound[row][surface & 0xf];
         // a skid on a surface that takes marks (only with the wheel on the road), a rear wheel above 5 smokes (particle type 6)
         if (strength[w] != 0.f && marksRow.marks)
         {
-            if (m_wheelType[w] >= 0) sound[w] = physics::originalData().tyreSound[row][std::min(surface, 15)].skidSound;
+            if (m_wheelType[w] >= 0 || m_surf4) sound[w] = record(surface).skidSound;
             if (w >= 2 && strength[w] > 5.f && m_emits.size() < 256) m_emits.push_back({w, 6, m_ticks, m_speedB8});
         }
         // surfaces with their own sound
-        const physics::OriginalData::TyreSound& t = physics::originalData().tyreSound[row][std::min(surface, 15)];
+        const physics::OriginalData::TyreSound& t = record(surface);
         if (!t.rolling) continue;
         // (the same field is the surface's particle type: dust, gravel, spray)
         if (strength[w] > t.slideMin)
