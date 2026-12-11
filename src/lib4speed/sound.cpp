@@ -173,8 +173,7 @@ void SoundEngine::tickNfs4(const SoundParams& p, int bend, int throttle)
     const int master = (level + extra) * engineVolume * loud >> 14;
     {   /* the wind (-> voice, GEN.BNK sample 0, pitch 64): twice the speed, + a quarter on the road kinds 2, 10..13
            (car+0x1d8) after + 30 on a covered road, 0..127; outside the car * 6 / 10; times the engine's loudness
-           term (bend + 40) * near >> 7; level (car level + 25) * engine volume * w >> 14. Not ported: the second bump 0x1d (GEN.BNK 0x1d, pitch 0x40, same counter, while a tyre is flat: car+0xa0c wheel bits, on the ground, up . road normal
-           car+0x80 > 0.9, speed car+0x19c > 5); this port has no flat tyres */
+           term (bend + 40) * near >> 7; level (car level + 25) * engine volume * w >> 14 */
         const int w0 = 2 * std::abs(int(std::lrint(p.carSpeed)));
         int w = w0;
         if (p.covered) w += 30;   // (the pitch 0x5e stored with it is overwritten at)
@@ -189,6 +188,17 @@ void SoundEngine::tickNfs4(const SoundParams& p, int bend, int throttle)
             {
                 if (std::getenv("L4S_SOUND_TRACE")) std::printf("BUMP road kind %d period %d vol %d\n", kind, period, 50 * 127 * std::min(w0, 127) >> 14);
                 playShot(0x1c, 0x28, 50 * 127 * std::min(w0, 127) >> 14, 0.f);
+            }
+        }
+        if (p.flatRolling)
+        {   /* the second bump while a tyre is flat (car+0xa0c, on the ground, car+0x80 > 0.9, car+0x19c > 5): the same
+               counter steps again (twice a tick on the bumpy kinds), GEN.BNK 0x1d at pitch 0x40, the same level; also on Empire */
+            const int period = std::max(8 - w0 / 16, 3);
+            m_bumpCounter = (m_bumpCounter + 1) % period;
+            if (m_bumpCounter == 0 && !p.airborne)
+            {
+                if (std::getenv("L4S_SOUND_TRACE")) std::printf("BUMP2 period %d vol %d\n", period, 50 * 127 * std::min(w0, 127) >> 14);
+                playShot(0x1d, 0x40, 50 * 127 * std::min(w0, 127) >> 14, 0.f);
             }
         }
         {   /* the bridge rumble: on Park (3) slices 0x241..0x250 and Snowy (6) 0x24b..0x259 it toggles 0 / 30

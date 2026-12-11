@@ -115,6 +115,7 @@ public:
        (Nfs4AiRace). New bits damage the wheel's part to at least 0.8 (with damage on); the effects run in the tyre tick */
     void setFlatTyres(uint32_t bits, int ticks);
     uint32_t flatTyres() const { return m_flat; }
+    bool flatUpright() const;   // car+0x1a4 == 0, car+0x80 > 0.9
     /* the sound events of the flat tyres since the last call: the puncture (kind 6 id 0x16) and the rim scraping ticks (kind 5 id 0x14) */
     struct FlatSound { bool pop = false; int scrape = 0; };
     FlatSound takeFlatSound() { FlatSound s = m_flatSound; m_flatSound = {}; return s; }

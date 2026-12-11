@@ -1021,7 +1021,8 @@ int main(int argc, char* argv[])
                     sp.tyreSlide = vehicle.airborne() ? 0.f : std::min(1.f, std::max(0.f, std::max(vehicle.slideFront(), vehicle.slideRear()) - 2.f) / 6.f) * std::min(1.f, std::max(0.f, std::fabs(vehicle.speed()) - 6.f) / 10.f);
                     sp.impact = vehicle.takeImpact();
                     if (nfs4) { sp.impact = playerHit.strength; sp.impactKind = playerHit.kind; }
-                    if (nfs4) { const auto fs = vehicle.takeFlatSound(); sp.puncture = fs.pop; sp.rimScrape = fs.scrape; }   // the hit effects' strongest hit sp.airborne = vehicle.airborne;
+                    if (nfs4) { const auto fs = vehicle.takeFlatSound(); sp.puncture = fs.pop; sp.rimScrape = fs.scrape;
+                                sp.flatRolling = vehicle.flatTyres() != 0 && vehicle.flatUpright() && glm::length(vehicle.velocity()) > 5.f; }   // the hit effects' strongest hit sp.airborne = vehicle.airborne;
                     if (useNfs4Ai)
                     {   // the siren: the nearest police car with its siren on (car+0x6c4 bit 4)
                         const glm::vec3 right = -glm::normalize(glm::vec3(placement[0]));

@@ -434,6 +434,11 @@ void Nfs3Vehicle::applyDamage(const glm::vec3& originG)
     for (int i = 0; i < 4; ++i) m_params.wheelDamage[i] = m_damage[size_t(4 + i)];
 }
 
+bool Nfs3Vehicle::flatUpright() const
+{
+    return m_airCounter == 0 && (m_havePlane ? physics::dotX(m_planeNormal, m_axes + 3) : 1.f) > 0.9f;
+}
+
 void Nfs3Vehicle::setFlatTyres(uint32_t bits, int ticks)
 {
     const uint32_t fresh = bits & ~m_flat;
