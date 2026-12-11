@@ -206,6 +206,12 @@ void main()
         if (ppass != (add ? 1 : 2)) discard;
         vec4 pc = texture(uTex, vec3(vUV, float(vLayer))) * vShade;
         float pf = clamp(fogAt(vDepth) * uFog.z, 0.0, 1.0);
+        if ((vFlags & 0x2000u) != 0u)
+        {   // a car shadow sprite: the base level only (the smaller mip levels mix in the white padding of the layer), fades in the fog
+            vec4 sc = textureLod(uTex, vec3(vUV, float(vLayer)), 0.0) * vShade;
+            oColour = vec4(sc.rgb, sc.a * (1.0 - pf));
+            return;
+        }
         if (pc.a < 0.004) discard;
         oColour = add ? vec4(pc.rgb * pc.a * (1.0 - pf), 1.0) : vec4(mix(pc.rgb, uFogColour.rgb, pf), pc.a);
         return;

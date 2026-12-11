@@ -248,6 +248,14 @@ bool loadScene(const std::string& trackDirectory, Scene& scene, std::string& err
                         sprites.push_back({layers++, tex});
                     }
                 }
+        if (haveSfx && nfs4)
+            if (const auto* tex = sfx.GetTexture(std::string("shad")))
+            {   // the cars' shadow (with the texture)
+                scene.shadowLayer = layers;
+                scene.shadowUv[0] = float(std::min<uint32_t>(tex->Width(), maxW)) / float(maxW);
+                scene.shadowUv[1] = float(std::min<uint32_t>(tex->Height(), maxH)) / float(maxH);
+                sprites.push_back({layers++, tex});
+            }
         scene.texWidth = maxW; scene.texHeight = maxH; scene.texLayers = layers;
         scene.texels.assign(size_t(maxW) * maxH * 4 * layers, 255);
         /* the FRD texture blocks sometimes disagree with the FSH about the size (7x7 against 8x8): the pixel data has the FSH size */
@@ -1300,7 +1308,7 @@ bool addNfs3Car(Scene& scene, const std::string& carDirectory, const float posit
             }
         }
         // soft blob shadow on the road: a quad under the car (vertex flag 0x2000, drawn in the blended pass, alpha from the uv), in car space
-        if (triangles && !getenv("L4S_NO_CAR_SHADOW"))
+        if (triangles && scene.shadowLayer == 0 && !getenv("L4S_NO_CAR_SHADOW"))   // NFS4 tracks: the original's shadow (Particles::setShadows)
         {
             if (getenv("L4S_CAR_BBOX")) printf("CARBBOX %s half x %.5f y %.5f z %.5f  (y %.4f..%.4f)\n", inst.name.c_str(), double(maxX - minX) * 0.5, double(maxY - minY) * 0.5, double(maxZ - minZ) * 0.5, double(minY), double(maxY));
             const float hx = (maxX - minX) * 0.5f + 0.35f, hz = (maxZ - minZ) * 0.5f + 0.5f, cx = (maxX + minX) * 0.5f, cz = (maxZ + minZ) * 0.5f;

@@ -115,7 +115,9 @@ struct Scene {
     uint32_t texWidth = 0, texHeight = 0, texLayers = 0;
     std::vector<uint8_t> texels;        // texLayers * texHeight * texWidth * 4 (RGBA8), layer 0 is a white fallback
     uint32_t particleLayer[2][kParticleTypes] = {};       // the particle sprites of sfx.fsh in the track array: [0] SPnn (day), [1] SNnn (night); 0 = missing
-    float particleUv[2][kParticleTypes][2] = {};          // their extent in the layer (u, v)
+    float particleUv[2][kParticleTypes][2] = {};
+    uint32_t shadowLayer = 0;                 // NFS4: the car shadow sprite "shad" of GAMEART/SFX.FSH (0 = none: the blob shadow of the car model)
+    float shadowUv[2] = {};          // their extent in the layer (u, v)
     std::vector<std::array<float, 16>> models;   // column-major model matrices (index 0 = identity)
     std::vector<CarInstance> cars;
     std::vector<RoadPointData> road;

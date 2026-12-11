@@ -35,6 +35,10 @@ public:
     /* NFS4: the spark shower of a hit at `pos`: type 3, its count (fewer below 20 m/s), along the car's velocity and away
        from the car's centre, inheriting the car's velocity +-3 m/s, a random scale 0.75..1 and the life cut by up to a half */
     void emitSparks(const glm::vec3& pos, const glm::vec3& carPos, const glm::vec3& carVel, float speed, int tick);
+    /* NFS4 car shadows: one textured quad per car on the ground, drawn with the particles (alpha blended) */
+    struct Shadow { glm::vec3 centre, right, forward, normal; float halfX, halfZ, alpha; };
+    static constexpr int kShadows = 16;
+    void setShadows(const std::vector<Shadow>& shadows) { m_shadows = shadows; if (m_shadows.size() > size_t(kShadows)) m_shadows.resize(kShadows); m_dirty = true; }
     /* advances to `dt` seconds later (64 Hz steps like the original) */
     void step(float dt);
     /* writes the quads facing the camera and uploads them */
@@ -64,7 +68,10 @@ private:
     uint32_t m_rng = 0x1234567u;
     uint32_t m_layer[2][kParticleTypes] = {};   // texture layers of SPnn / SNnn (0 = none)
     float m_uvMax[2][kParticleTypes][2] = {};
-    std::vector<std::array<uint8_t, 0x80>> m_types;   // the type records in NFS III's layout; empty: NFS III's from nfs3.exe
+    std::vector<std::array<uint8_t, 0x80>> m_types;
+    std::vector<Shadow> m_shadows;
+    uint32_t m_shadowLayer = 0;
+    float m_shadowUv[2] = {};   // the type records in NFS III's layout; empty: NFS III's from nfs3.exe
     struct TypeView { const uint8_t* b; float f(int o) const; int32_t i(int o) const; uint8_t u8(int o) const { return b[o]; } };
     TypeView typeOf(int t) const;
     int typeCount() const { return m_types.empty() ? 14 : int(m_types.size()); }

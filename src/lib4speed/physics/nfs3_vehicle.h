@@ -49,6 +49,7 @@ public:
     void setWeather(int w) { m_weather = w; }
     int weather() const { return m_weather; }
     glm::vec3 originGame() const { return m_originG; }
+    glm::vec3 halfSize() const { return glm::vec3(m_half[0], m_half[1], m_half[2]); }   // the body box (x across, y up, z along)
     /* NFS4: the track's virtual road; the car follows its slice (car+0xf8) for the covered road and the wall kinds of hits */
     void setNfs4Vroad(const Nfs4Vroad* v) { m_vroad4 = v; m_slice4 = -1; }
     int nfs4Slice() const { return m_slice4; }

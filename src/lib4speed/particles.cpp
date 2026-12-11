@@ -79,13 +79,16 @@ void Particles::reserve(Scene& scene)
     for (int t = 0; t < typeCount(); ++t) if (typeOf(t).i(4) > 0) m_enabled = true;   // without the game's table there is nothing to throw
     std::memcpy(m_layer, scene.particleLayer, sizeof(m_layer));
     std::memcpy(m_uvMax, scene.particleUv, sizeof(m_uvMax));
+    m_shadowLayer = scene.shadowLayer;
+    m_shadowUv[0] = scene.shadowUv[0]; m_shadowUv[1] = scene.shadowUv[1];
+    if (m_shadowLayer) m_enabled = true;
     m_first = uint32_t(scene.vertices.size());
     Vertex blank{};
-    m_vertices.assign(size_t(kPool) * 6, blank);
+    m_vertices.assign(size_t(kPool + kShadows) * 6, blank);
     scene.vertices.insert(scene.vertices.end(), m_vertices.begin(), m_vertices.end());
     DrawRange r;
     r.first = m_first;
-    r.count = uint32_t(kPool) * 6;
+    r.count = uint32_t(kPool + kShadows) * 6;
     r.always = true;
     scene.ranges.push_back(r);
 }
@@ -295,12 +298,34 @@ void Particles::upload(Backend& backend, const glm::vec3& camPos, const glm::vec
         };
         q[0] = vtx(0); q[1] = vtx(1); q[2] = vtx(2); q[3] = vtx(0); q[4] = vtx(2); q[5] = vtx(3);
     }
+    for (int i = 0; i < kShadows; ++i)
+    {   // the car shadows after the particles
+        Vertex* q = &m_vertices[size_t(kPool + i) * 6];
+        if (size_t(i) >= m_shadows.size() || !m_shadowLayer) { for (int k = 0; k < 6; ++k) q[k] = blank; continue; }
+        const Shadow& s = m_shadows[size_t(i)];
+        const glm::vec3 base = s.centre + s.normal * 0.04f;   // just above the road
+        const glm::vec3 c[4] = {base - s.right * s.halfX - s.forward * s.halfZ, base + s.right * s.halfX - s.forward * s.halfZ,
+                                base + s.right * s.halfX + s.forward * s.halfZ, base - s.right * s.halfX + s.forward * s.halfZ};
+        const float u = m_shadowUv[0], v = m_shadowUv[1];
+        const float uv[4][2] = {{0.f, v}, {u, v}, {u, 0.f}, {0.f, 0.f}};
+        auto vtx = [&](int k) {
+            Vertex x{};
+            x.pos[0] = c[k].x; x.pos[1] = c[k].y; x.pos[2] = c[k].z;
+            x.uv[0] = uv[k][0]; x.uv[1] = uv[k][1];
+            x.shade[0] = x.shade[1] = x.shade[2] = 1.f; x.shade[3] = s.alpha;
+            x.normal[1] = 1.f;
+            x.layer = ((kParticleFlag | 0x2000u) << 16) | (m_shadowLayer & 0xFFFFu);   // 0x2000: a shadow (fog fades it)
+            return x;
+        };
+        q[0] = vtx(0); q[1] = vtx(1); q[2] = vtx(2); q[3] = vtx(0); q[4] = vtx(2); q[5] = vtx(3);
+    }
     backend.updateVertices(m_first, m_vertices.data(), uint32_t(m_vertices.size()));
     if (std::getenv("L4S_PARTICLE_TRACE") && (m_ticks & 63) == 0)
     {
         int live = 0, drawn = 0;
         for (int i = 0; i < kPool; ++i) { live += m_pool[size_t(i)].life != 0; drawn += m_vertices[size_t(i) * 6].layer != 0; }
-        std::printf("PARTICLES live %d drawn %d layer1 %u enabled %d cam %.1f %.1f %.1f\n", live, drawn, m_layer[0][1], int(m_enabled), double(camPos.x), double(camPos.y), double(camPos.z));
+        std::printf("PARTICLES live %d drawn %d layer1 %u enabled %d cam %.1f %.1f %.1f shadows %zu layer %u\n", live, drawn, m_layer[0][1], int(m_enabled), double(camPos.x), double(camPos.y), double(camPos.z), m_shadows.size(), m_shadowLayer);
+        for (size_t si = 0; si < m_shadows.size(); ++si) std::printf("  shadow %zu at %.2f %.2f %.2f half %.2f %.2f alpha %.2f\n", si, double(m_shadows[si].centre.x), double(m_shadows[si].centre.y), double(m_shadows[si].centre.z), double(m_shadows[si].halfX), double(m_shadows[si].halfZ), double(m_shadows[si].alpha));
         for (const Particle& p : m_pool) if (p.life) { std::printf("  first type %d pos %.1f %.1f %.1f size %.2f col %02x%02x%02x%02x life %d\n", p.type, double(p.pos.x), double(p.pos.y), double(p.pos.z), double(p.size), p.colour[0], p.colour[1], p.colour[2], p.colour[3], p.life); break; }
     }
 }

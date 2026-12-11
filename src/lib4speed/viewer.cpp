@@ -1241,6 +1241,36 @@ int main(int argc, char* argv[])
         std::memcpy(frame.view, glm::value_ptr(view), sizeof(frame.view));
         frame.cameraPos[0] = pos.x; frame.cameraPos[1] = pos.y; frame.cameraPos[2] = pos.z;
         particles.step(dt);
+        if (nfs4)
+        {   /* NFS4 car shadows (with "shad"): the body box seen from above on the ground basis under the car, half sizes
+               max(|ground right . car right| * hx, |ground right . car up| * hy) + 0.1 (and the same along), times 1 - min(h * 0.05,
+               0.75); alpha 0x6f * (1 - min(h / 3, 0.75)); h = the height above the ground (car+0xdc). Not ported: the clipping to the
+               road polygons (over the polygon under the car and its 8 neighbours), the plain variant */
+            std::vector<Particles::Shadow> shadows;
+            auto shadowOf = [&](const Nfs3Vehicle& v) {
+                const glm::vec3 p = v.position();
+                float gy = p.y; glm::vec3 n(0.f, 1.f, 0.f);
+                if (!ground.query(p.x, p.z, p.y + 0.5f, 1.0f, gy, n)) { gy = p.y; n = glm::vec3(0.f, 1.f, 0.f); }
+                n = glm::length(n) > 0.f ? glm::normalize(n) : glm::vec3(0.f, 1.f, 0.f);
+                const float h = std::max(0.f, p.y - gy);
+                const glm::vec3 cf = v.forward(), cu = v.up(), cr = -v.left();
+                glm::vec3 gf = cf - n * glm::dot(cf, n);
+                gf = glm::length(gf) > 1e-4f ? glm::normalize(gf) : glm::vec3(0.f, 0.f, 1.f);
+                const glm::vec3 gr = glm::normalize(glm::cross(gf, n));
+                const glm::vec3 half = v.halfSize();
+                const float size = 1.f - std::min(std::max(h * 0.05f, 0.f), 0.75f);
+                const float fade = 1.f - std::min(std::max(h / 3.f, 0.f), 0.75f);
+                Particles::Shadow s;
+                s.centre = glm::vec3(p.x, gy, p.z); s.normal = n; s.right = gr; s.forward = gf;
+                s.halfX = (std::max(std::fabs(glm::dot(gr, cr)) * half.x, std::fabs(glm::dot(gr, cu)) * half.y) + 0.1f) * size;
+                s.halfZ = (std::max(std::fabs(glm::dot(gf, cf)) * half.z, std::fabs(glm::dot(gf, cu)) * half.y) + 0.1f) * size;
+                s.alpha = float(0x6f) / 255.f * fade;
+                shadows.push_back(s);
+            };
+            shadowOf(vehicle);
+            for (const auto& o : opps) if (o) shadowOf(*o);
+            particles.setShadows(shadows);
+        }
         {   // the size of a pixel per metre of distance, for the streaks' minimum width (0.5..1 pixel half width)
             int pw = 0, ph = 0; SDL_GetWindowSizeInPixels(window, &pw, &ph);
             particles.pixelPerDistance = ph > 0 ? 2.f * std::tan(frame.fovY * 0.5f) / float(ph) : 0.f;
