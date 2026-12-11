@@ -114,6 +114,9 @@ float steeringTorque(const AssistState& s)
     if (s.airborne != 0)
         return 0.0f;
     float mc = float(double(s.steer) + 0.0);
+    // NFS4: damaged wheels weaken the steering, to the right by parts 1 + 3, to the left by 0 + 2 (zero in NFS III)
+    if (0.0f < mc) mc = float((1.0 - (double(s.wheelDamage[1]) + double(s.wheelDamage[3])) * 0.5 * 0.25) * double(mc));
+    else if (0.0f > mc) mc = float((1.0 - (double(s.wheelDamage[0]) + double(s.wheelDamage[2])) * 0.5 * 0.25) * double(mc));
     const float vzAbs = absf(s.vz);
     if (s.overRev != 0 && 0.0f < vzAbs)
     {

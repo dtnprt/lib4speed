@@ -523,6 +523,14 @@ void SoundEngine::set(const SoundParams& p, float dt)
         if (std::getenv("L4S_SOUND_TRACE")) std::printf("IMPACT %.2f type 0x%x strength %d road kind %d id %d sample 0x%x vol %d\n", double(p.impact), p.impactKind, strength, p.roadKind, id, smp, 95 * 127 * near >> 14);
         playShot(smp, 64, 95 * 127 * near >> 14, 0.f, 0x1f);
     }
+    if (m_nfs4 && m_sfx && (p.puncture || p.rimScrape > 0))
+    {   /* the flat tyres (one-shots on channel 0x1f, volume the distance term: the own car's 127): the puncture kind 6
+           id 0x16 -> 0x12; the rim, every tick above 10 m/s: kind 5 id 0x14 (random 0x24 / 0x22 / 0x20 / 0x25) */
+        const int vol = 95 * 127 * 127 >> 14;
+        if (p.puncture) playShot(0x12, 64, vol, 0.f, 0x1f);
+        else playShot(impactSample(0, 0x14), 64, vol, 0.f, 0x1f);
+        if (std::getenv("L4S_SOUND_TRACE")) std::printf("FLAT puncture %d scrape %d\n", int(p.puncture), p.rimScrape);
+    }
     // the engine voice, at the game's tick rate
     m_tickClock += std::min(dt, 0.25f);
     while (m_tickClock >= 1.f / 64.f)

@@ -211,6 +211,7 @@ void stepCar(const CarParams& p, const CarWorld& w, CarState& c)
         for (int i = 0; i < 3; ++i) { as.velocity[i] = c.velocity[i]; as.angularVelocity[i] = c.angularVelocity[i]; }
         as.pitchRoll = c.pitchRoll; as.torqueArm = c.force[2]; as.torqueArm2 = c.force[1];
         as.gripScale = p.gripScale; as.steerScale = p.steerScale; as.driverGrip = p.driverGrip; as.playerCount = p.playerCount; as.gameMode = p.gameMode; as.tilt = c.gravityLocal[2];
+        for (int i = 0; i < 4; ++i) as.wheelDamage[i] = p.wheelDamage[i];
     };
     auto storeAssist = [&]() {
         c.localVelocity[0] = as.vx; c.localVelocity[2] = as.vz;

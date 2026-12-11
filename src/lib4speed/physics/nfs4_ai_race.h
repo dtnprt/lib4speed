@@ -12,6 +12,7 @@
 #include "../carspec.h"
 
 #include <cstdint>
+#include <glm/glm.hpp>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,11 @@ public:
     /* the roadblock objects in viewer coordinates: flares and barriers (the pool of 6, Median or HayBale) */
     struct Prop { bool barrier = false; int index = 0; float pos[3] = {}, forward[3] = {0, 0, 1}, up[3] = {0, 1, 0}; };
     std::vector<Prop> props();
+    /* the police spike strips (8 records of 0x50): laid by the police task, an upright quad 0.5 m
+       high across the lane; armed from their start tick (before it they blink: 16 ticks shown, 16 hidden). Viewer coordinates */
+    struct SpikeStrip { float corner[4][3] = {}; float repeat = 1.f; bool shown = true; int index = 0; };
+    std::vector<SpikeStrip> spikeStrips();
+    uint32_t flatTyres(size_t slot) const { return slot < m_cars.size() ? const_cast<Nfs4AiRace*>(this)->rec(m_cars[slot].rec).u(0xa0c) : 0u; }
     int tickets(size_t slot) const { return slot < m_cars.size() ? const_cast<Nfs4AiRace*>(this)->rec(m_cars[slot].rec).i(0x2b0) : 0; }   // racer+0x2b0
     bool arrested(size_t slot) const { return slot < m_cars.size() && const_cast<Nfs4AiRace*>(this)->rec(m_cars[slot].rec).i(0x2ac) == 4; }   // out of the race: the ticket limit
     bool policeInRace() const { for (const Car& c : m_cars) if (c.police) return true; return false; }
@@ -61,6 +67,12 @@ public:
 private:
     struct Car { Nfs3Vehicle* vehicle; bool computer; uint32_t rec, perf, driver, wait; int slice = -1, lap = 0, grid = 0, finishedAt = 0; bool traffic = false, police = false, placed = false, aiDriven = false; };
     static void placeCallback(const Nfs4AiWorld& w, Nfs4Rec car, int slice, const float offset[3], int reversed);
+    static uint32_t hostCallback(const Nfs4AiWorld& w, uint32_t address, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx);
+    Nfs4Rec spike(uint32_t i) { return Nfs4Rec{const_cast<uint8_t*>(m_w.wrecks) + 0x50 * size_t(i & 7)}; }
+    float laneOffset(int slice, int lane) const;
+    glm::vec3 spikeEnd(int slice, int lane, bool side) const;
+    void placeSpikeStrip(uint32_t index, int slice, int lane, int tick);
+    void spikeTick(Car& c);        // (the hit) and (no puncture flag: the tyres are whole)
     Car* carOf(Nfs4Rec r);
     uint32_t alloc(uint32_t bytes);
     Nfs4Rec rec(uint32_t a) { return Nfs4Rec{m_mem.data() + a}; }

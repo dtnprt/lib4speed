@@ -968,6 +968,7 @@ int main(int argc, char* argv[])
                         for (int w = 0; w < car.wheels && w < 4; ++w)
                             if (car.wheelFront[w] == front && (car.wheelCentre[w][0] > 0.f) == leftSide)
                                 at = glm::vec3(placement * glm::vec4(car.wheelCentre[w][0], car.wheelCentre[w][1] - car.wheelRadius[w], car.wheelCentre[w][2], 1.f));
+                        if (e.type == -1) { particles.emitSparks(at, vehicle.position() + glm::vec3(0.f, 0.5f, 0.f), vehicle.velocity(), e.speed, e.tick); continue; }   // a flat tyre's rim
                         particles.emitWheel(e.type, at, vehicle.velocity(), right, leftSide, e.speed, e.tick, vehicle.weather() != 0, front);
                     }
                 }
@@ -1019,7 +1020,8 @@ int main(int argc, char* argv[])
                     for (int a = 0; a < 2; ++a) { const auto ts = vehicle.tyreSound(a); sp.tyreSound[a] = ts.sound; sp.tyreStrength[a] = ts.strength; }
                     sp.tyreSlide = vehicle.airborne() ? 0.f : std::min(1.f, std::max(0.f, std::max(vehicle.slideFront(), vehicle.slideRear()) - 2.f) / 6.f) * std::min(1.f, std::max(0.f, std::fabs(vehicle.speed()) - 6.f) / 10.f);
                     sp.impact = vehicle.takeImpact();
-                    if (nfs4) { sp.impact = playerHit.strength; sp.impactKind = playerHit.kind; }   // the hit effects' strongest hit sp.airborne = vehicle.airborne;
+                    if (nfs4) { sp.impact = playerHit.strength; sp.impactKind = playerHit.kind; }
+                    if (nfs4) { const auto fs = vehicle.takeFlatSound(); sp.puncture = fs.pop; sp.rimScrape = fs.scrape; }   // the hit effects' strongest hit sp.airborne = vehicle.airborne;
                     if (useNfs4Ai)
                     {   // the siren: the nearest police car with its siren on (car+0x6c4 bit 4)
                         const glm::vec3 right = -glm::normalize(glm::vec3(placement[0]));
@@ -1290,6 +1292,19 @@ int main(int argc, char* argv[])
             shadowOf(vehicle);
             for (const auto& o : opps) if (o) shadowOf(*o);
             particles.setShadows(shadows);
+            {   // the police spike strips
+                std::vector<Particles::Strip> strips;
+                if (useNfs4Ai)
+                    for (const auto& s : nfs4Ai.spikeStrips())
+                    {
+                        if (!s.shown) continue;
+                        Particles::Strip st;
+                        for (int k = 0; k < 4; ++k) st.corner[k] = glm::vec3(s.corner[k][0], s.corner[k][1], s.corner[k][2]);
+                        st.repeat = s.repeat;
+                        strips.push_back(st);
+                    }
+                particles.setSpikeStrips(strips);
+            }
         }
         {   // the size of a pixel per metre of distance, for the streaks' minimum width (0.5..1 pixel half width)
             int pw = 0, ph = 0; SDL_GetWindowSizeInPixels(window, &pw, &ph);

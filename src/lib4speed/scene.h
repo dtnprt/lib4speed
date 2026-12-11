@@ -118,6 +118,8 @@ struct Scene {
     float particleUv[2][kParticleTypes][2] = {};
     uint32_t shadowLayer = 0;                 // NFS4: the car shadow sprite "shad" of GAMEART/SFX.FSH (0 = none: the blob shadow of the car model)
     float shadowUv[2] = {};          // their extent in the layer (u, v)
+    uint32_t spikeLayer = 0;                  // NFS4: the police spike strip sprite "spkb" of GAMEART/SFX.FSH (one spike, repeated along the strip)
+    float spikeUv[2] = {};
     std::vector<std::array<float, 16>> models;   // column-major model matrices (index 0 = identity)
     std::vector<CarInstance> cars;
     std::vector<RoadPointData> road;

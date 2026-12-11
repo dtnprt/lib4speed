@@ -231,6 +231,7 @@ bool Nfs4AiRace::init(const std::string& trackFolder, bool reverse, int skill, s
     w.spawnOffset = m_spawnOffset;
     w.placeCar = placeCallback;
     w.host = this;
+    w.hostCall = hostCallback;   // the spike strips; the other host functions (speech, car reset) do nothing here
     w.trafficHonk = "MBT";
     w.cars = m_carList.data();
     w.humanCars = m_humanList.data();
@@ -556,6 +557,7 @@ void Nfs4AiRace::tick()
     m_w.tick = m_tick;
     m_w.raceRunning = m_started;
     for (Car& c : m_cars) { writeRecord(c); trackPosition(c); }
+    for (Car& c : m_cars) spikeTick(c);
     rankCars();
     for (Car& c : m_cars)
     {
@@ -710,6 +712,144 @@ void Nfs4AiRace::placeCallback(const Nfs4AiWorld& w, Nfs4Rec car, int slice, con
     c->placed = true;
     self->writeRecord(*c);
     self->trackPosition(*c);
+}
+
+uint32_t Nfs4AiRace::hostCallback(const Nfs4AiWorld& w, uint32_t address, uint32_t eax, uint32_t edx, uint32_t ebx, uint32_t ecx)
+{
+    auto* self = static_cast<Nfs4AiRace*>(w.host);
+    if (address == 0x526b10) self->placeSpikeStrip(eax, int32_t(edx), int32_t(ebx), int32_t(ecx));
+    else if (address == 0x526d90) self->spike(eax).i(0) = 0;   // the strip is gone
+    if (std::getenv("L4S_SPIKE_TRACE") && (address == 0x526b10 || address == 0x526d90))   // L4S_SPIKE_TRACE: spike strips laid, cleared and hit
+        std::printf("SPIKE host 0x%x index %u slice %d lane %d tick %d (now %d)\n", address, eax, int32_t(edx), int32_t(ebx), int32_t(ecx), w.tick);
+    return 0;
+}
+
+float Nfs4AiRace::laneOffset(int slice, int lane) const
+{   // the lane's centre across the slice (lanes 7 - left count .. 6 + right count; 6 / 7 next to the centre line)
+    const uint8_t* sl = m_slices.data() + size_t(slice) * 0x54;
+    float f[16]; std::memcpy(f, sl, 0x40);
+    int32_t left, right; std::memcpy(&left, sl + 0x44, 4); std::memcpy(&right, sl + 0x48, 4);
+    float off;
+    if (lane == 6 - left || lane == right + 7)   // the outer lanes: 2 m in from the lane's inner edge
+        off = lane < 7 ? float(double(-(6 - lane)) * double(f[14]) + -2.0) : float(double(lane - 7) * double(f[15]) + 2.0);
+    else
+        off = lane < 7 ? float(double(-(6 - lane)) * double(f[14]) - double(f[14]) * 0.5) : float(double(lane - 7) * double(f[15]) + double(f[15]) * 0.5);
+    if (double(f[13]) + -2.0 < double(off)) off = float(double(f[13]) + -2.0);    // inside the edges (+0x34 right, +0x30 left) by 2 m
+    if (-double(f[12]) + 2.0 > double(off)) off = float(-double(f[12]) + 2.0);
+    return off;
+}
+
+glm::vec3 Nfs4AiRace::spikeEnd(int slice, int lane, bool side) const
+{   // the lane centre +- 0.15 of the road's width along the slice's right axis (then puts it on the road: here the slice's plane)
+    const uint8_t* sl = m_slices.data() + size_t(slice) * 0x54;
+    float f[16]; std::memcpy(f, sl, 0x40);
+    int32_t left, right; std::memcpy(&left, sl + 0x44, 4); std::memcpy(&right, sl + 0x48, 4);
+    const glm::vec3 centre(f[0], f[1], f[2]), r(f[9], f[10], f[11]);
+    glm::vec3 p = centre + r * laneOffset(slice, lane);
+    const float half = float((double(left) * double(f[14]) + double(right) * double(f[15])) * 0.3);
+    return p + r * ((side ? half : -half) * 0.5f);
+}
+
+void Nfs4AiRace::placeSpikeStrip(uint32_t index, int slice, int lane, int tick)
+{   // +4 / +0x10 the ends 0.5 m up, +0x1c end B, +0x28 end A, +0x34 slice, +0x38 lane, +0x48 the sprite's repeat, +0x4c the start tick
+    const int n = m_w.sliceCount;
+    if (n <= 0) return;
+    slice = ((slice % n) + n) % n;
+    const uint8_t* sl = m_slices.data() + size_t(slice) * 0x54;
+    float f[16]; std::memcpy(f, sl, 0x40);
+    int32_t left, right; std::memcpy(&left, sl + 0x44, 4); std::memcpy(&right, sl + 0x48, 4);
+    const float width = float((double(left) * double(f[14]) + double(right) * double(f[15])) * 0.3);
+    const glm::vec3 a = spikeEnd(slice, lane, false), b = spikeEnd(slice, lane, true);
+    Nfs4Rec s = spike(index);
+    auto put = [&](uint32_t o, const glm::vec3& v) { s.f(o) = v.x; s.f(o + 4) = v.y; s.f(o + 8) = v.z; };
+    put(0x28, a); put(0x1c, b);
+    put(4, a + glm::vec3(0.f, 0.5f, 0.f)); put(0x10, b + glm::vec3(0.f, 0.5f, 0.f));
+    s.i(0) = 1;
+    s.f(0x48) = float(double(width) * 4.0);
+    s.i(0x34) = slice; s.i(0x38) = lane; s.i(0x4c) = tick;
+}
+
+void Nfs4AiRace::spikeTick(Car& c)
+{
+    Nfs4Rec r = rec(c.rec);
+    const bool trace = std::getenv("L4S_SPIKE_TRACE") != nullptr;
+    /* upright (car+0x80 > 0.9), on the ground, a racer the police chase (car+0x1f8 bit 0, car+0x2ac not 3 / 4,
+       its pursuit record car+0x5b4 started (tick > +0x38) and fast (+0x2c > 2) or flagged (+0x30 / +0x24)) */
+    bool chased = false;
+    if ((r.b(0x1f8) & 1) && r.i(0x2ac) != 3 && r.i(0x2ac) != 4 && r.u(0x5b4) != 0)
+    {
+        Nfs4Rec p = rec(r.u(0x5b4));
+        chased = m_w.tick > p.i(0x38) && (p.i(0x2c) > 0x40000000 || p.i(0x30) != 0 || p.i(0x24) != 0);
+    }
+    const int n = m_w.sliceCount;
+    static const int test = std::getenv("L4S_SPIKE_TEST") ? std::atoi(std::getenv("L4S_SPIKE_TEST")) : 0;
+    if (test > 0 && !c.computer && n > 0)
+    {   /* L4S_SPIKE_TEST=<n>: a test only: strip 7 n slices ahead of the human car on its lane (once after the start), and the
+           human counts as chased */
+        static bool laid = false;
+        if (!laid && m_started && r.slice() > 0) { laid = true; placeSpikeStrip(7, r.slice() + test, r.lane(), m_w.tick + 0x40); }
+        chased = true;
+    }
+    if (r.f(0x80) > 0.9f && r.w(0x1a4) == 0 && chased && n > 0)
+    {   // the first armed strip within a slice whose quad meets the 1 m cube around a wheel (outcodes in the car's frame)
+        const glm::vec3 pos(r.f(8), r.f(0xc), r.f(0x10));
+        const glm::vec3 ax[3] = {glm::vec3(r.f(0x34), r.f(0x38), r.f(0x3c)), glm::vec3(r.f(0x40), r.f(0x44), r.f(0x48)), glm::vec3(r.f(0x4c), r.f(0x50), r.f(0x54))};
+        const glm::vec3 half = c.vehicle->halfSize();
+        static const float at[4][2] = {{-.75f, .5f}, {.75f, .5f}, {.75f, -.5f}, {-.75f, -.5f}};   // FL FR RR RL as wheelQueries
+        for (uint32_t i = 0; i < 8; ++i)
+        {
+            Nfs4Rec s = spike(i);
+            if (s.i(0) == 0 || m_w.tick < s.i(0x4c)) continue;
+            const int sl = s.i(0x34), mine = r.slice();
+            if (sl != (mine - 1 + n) % n && sl != mine && sl != (mine + 1) % n) continue;
+            uint32_t bits = 0;
+            for (int w = 0; w < 4; ++w)
+            {
+                const glm::vec3 wheel = pos - ax[1] * half.y + ax[0] * (at[w][0] * half.x) + ax[2] * (at[w][1] * half.z);
+                uint32_t all = 0x3f;
+                for (uint32_t k = 0; k < 4; ++k)
+                {
+                    const glm::vec3 d = glm::vec3(s.f(4 + 12 * k), s.f(8 + 12 * k), s.f(0xc + 12 * k)) - wheel;
+                    uint32_t code = 0;
+                    for (int a = 0; a < 3; ++a)
+                    {
+                        const float v = glm::dot(d, ax[a]);
+                        if (v > 0.5f) code |= 2u << (2 * a);
+                        if (v < -0.5f) code |= 1u << (2 * a);
+                    }
+                    all &= code;
+                }
+                if (all == 0) bits |= 1u << w;
+            }
+            if (!bits) continue;
+            s.i(0) = 0;
+            r.b(0x5a9) |= 1;                   // punctured: the AI and the police react (402xxx)
+            r.u(0xa0c) |= bits;
+            if (trace) std::printf("SPIKE hit car %d strip %u wheels 0x%x tick %d\n", r.i(0), i, bits, m_w.tick);
+            break;                             // (not ported)
+        }
+    }
+    // without the puncture flag the tyres are whole again, else count the ticks since
+    if (!(r.b(0x5a9) & 1)) { r.u(0xa0c) = 0; r.i(0xa10) = 0; }
+    else ++r.i(0xa10);
+    c.vehicle->setFlatTyres(r.u(0xa0c), r.i(0xa10));
+}
+
+std::vector<Nfs4AiRace::SpikeStrip> Nfs4AiRace::spikeStrips()
+{
+    std::vector<SpikeStrip> out;
+    for (uint32_t i = 0; i < 8; ++i)
+    {
+        Nfs4Rec s = spike(i);
+        if (s.i(0) == 0) continue;
+        SpikeStrip st;
+        st.index = int(i);
+        st.repeat = s.f(0x48);
+        st.shown = m_w.tick >= s.i(0x4c) || ((s.i(0x4c) - m_w.tick) & 0x10) == 0;
+        for (uint32_t k = 0; k < 4; ++k) { st.corner[k][0] = -s.f(4 + 12 * k); st.corner[k][1] = s.f(8 + 12 * k); st.corner[k][2] = s.f(0xc + 12 * k); }
+        out.push_back(st);
+    }
+    return out;
 }
 
 std::vector<Nfs4AiRace::Prop> Nfs4AiRace::props()

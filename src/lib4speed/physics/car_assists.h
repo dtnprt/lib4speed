@@ -22,6 +22,7 @@ struct AssistState {
     float pitchRoll = 0;                    // car+0x5bc
     float torqueArm = 0;                    // car+0x4e8
     float torqueArm2 = 0;                   // car+0x4e4 (cleared by the scale step)
+    float wheelDamage[4] = {0, 0, 0, 0};    // NFS4 car+0x568..0x574 (the parts behind the panels; flat tyres: at least 0.8)
     // performance block and race
     float gripScale = 1.f;                  // perf+0x248
     float steerScale = 1.f;                 // perf+0x23c

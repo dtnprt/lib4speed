@@ -55,13 +55,15 @@ void Particles::reserve(Scene& scene)
     m_shadowLayer = scene.shadowLayer;
     m_shadowUv[0] = scene.shadowUv[0]; m_shadowUv[1] = scene.shadowUv[1];
     if (m_shadowLayer) m_enabled = true;
+    m_spikeLayer = scene.spikeLayer;
+    m_spikeUv[0] = scene.spikeUv[0]; m_spikeUv[1] = scene.spikeUv[1];
     m_first = uint32_t(scene.vertices.size());
     Vertex blank{};
-    m_vertices.assign(size_t(kPool + kShadows) * 6, blank);
+    m_vertices.assign(size_t(kPool + kShadows + kSpikes) * 6, blank);
     scene.vertices.insert(scene.vertices.end(), m_vertices.begin(), m_vertices.end());
     DrawRange r;
     r.first = m_first;
-    r.count = uint32_t(kPool + kShadows) * 6;
+    r.count = uint32_t(kPool + kShadows + kSpikes) * 6;
     r.always = true;
     scene.ranges.push_back(r);
 }
@@ -293,6 +295,33 @@ void Particles::upload(Backend& backend, const glm::vec3& camPos, const glm::vec
             return x;
         };
         q[0] = vtx(0); q[1] = vtx(1); q[2] = vtx(2); q[3] = vtx(0); q[4] = vtx(2); q[5] = vtx(3);
+    }
+    {   // the spike strips: one quad per spike, u 0..1 of the sprite each (the original: one quad, u 0..repeat, v 0.02..1)
+        int n = 0;
+        for (const Strip& st : m_strips)
+        {
+            const int count = std::max(1, std::min(int(std::lround(st.repeat)), 40));
+            for (int k = 0; k < count && n < kSpikes && m_spikeLayer; ++k, ++n)
+            {
+                Vertex* q = &m_vertices[size_t(kPool + kShadows + n) * 6];
+                const float a = float(k) / float(count), b = float(k + 1) / float(count);
+                const glm::vec3 c[4] = {glm::mix(st.corner[3], st.corner[2], a), glm::mix(st.corner[3], st.corner[2], b),
+                                        glm::mix(st.corner[0], st.corner[1], b), glm::mix(st.corner[0], st.corner[1], a)};
+                const float u = m_spikeUv[0], v = m_spikeUv[1];
+                const float uv[4][2] = {{0.f, v}, {u, v}, {u, v * 0.02f}, {0.f, v * 0.02f}};
+                auto vtx = [&](int i) {
+                    Vertex x{};
+                    x.pos[0] = c[i].x; x.pos[1] = c[i].y; x.pos[2] = c[i].z;
+                    x.uv[0] = uv[i][0]; x.uv[1] = uv[i][1];
+                    x.shade[0] = x.shade[1] = x.shade[2] = 1.f; x.shade[3] = 1.f;
+                    x.normal[1] = 1.f;
+                    x.layer = ((kParticleFlag | 0x2000u) << 16) | (m_spikeLayer & 0xFFFFu);
+                    return x;
+                };
+                q[0] = vtx(0); q[1] = vtx(1); q[2] = vtx(2); q[3] = vtx(0); q[4] = vtx(2); q[5] = vtx(3);
+            }
+        }
+        for (; n < kSpikes; ++n) { Vertex* q = &m_vertices[size_t(kPool + kShadows + n) * 6]; for (int k = 0; k < 6; ++k) q[k] = blank; }
     }
     backend.updateVertices(m_first, m_vertices.data(), uint32_t(m_vertices.size()));
     if (std::getenv("L4S_PARTICLE_TRACE") && (m_ticks & 63) == 0)

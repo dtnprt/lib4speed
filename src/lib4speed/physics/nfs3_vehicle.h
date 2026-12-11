@@ -111,6 +111,13 @@ public:
        0..3 the panels front left, front right, rear right, rear left; 4..7 the parts behind them; 8 the body (grip: stiffness * (1 - d / 2)); 9 the engine.
        The engine takes front hits, or rear hits for a rear engine (the car record byte 0x3b9, not in carp.txt). Off unless enabled. */
     void enableNfs4Damage(bool rearEngine) { m_damageOn = true; m_rearEngine = rearEngine; }
+    /* NFS4 flat tyres (car+0xa0c, one bit per wheel FL FR RR RL; car+0xa10 the ticks since the puncture), from the spike strips
+       (Nfs4AiRace). New bits damage the wheel's part to at least 0.8 (with damage on); the effects run in the tyre tick */
+    void setFlatTyres(uint32_t bits, int ticks);
+    uint32_t flatTyres() const { return m_flat; }
+    /* the sound events of the flat tyres since the last call: the puncture (kind 6 id 0x16) and the rim scraping ticks (kind 5 id 0x14) */
+    struct FlatSound { bool pop = false; int scrape = 0; };
+    FlatSound takeFlatSound() { FlatSound s = m_flatSound; m_flatSound = {}; return s; }
     const std::array<float, 10>& damage() const { return m_damage; }
     /* the tyre sound of an axle (0 front: channel 8, 1 rear: channel 10) after: the sound of the surface
        (car+0x990.., 0 = silent) and the strength 0..10 */
@@ -238,6 +245,10 @@ private:
     void applyDamage(const glm::vec3& originG);   // car_damage_update
     glm::vec3 m_deepest{0.f};   // the corner contactDeepest pushed last
     bool m_damageOn = false, m_rearEngine = false;
+    uint32_t m_flat = 0;
+    int m_flatTicks = 0;
+    FlatSound m_flatSound;
+    void flatTyreTick();
     std::array<float, 10> m_damage{};
     AirModel m_airModel = AirModel::Original;
     float m_axVis = 0, m_ayVis = 0;

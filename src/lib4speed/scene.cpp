@@ -256,6 +256,14 @@ bool loadScene(const std::string& trackDirectory, Scene& scene, std::string& err
                 scene.shadowUv[1] = float(std::min<uint32_t>(tex->Height(), maxH)) / float(maxH);
                 sprites.push_back({layers++, tex});
             }
+        if (haveSfx && nfs4)
+            if (const auto* tex = sfx.GetTexture(std::string("spkb")))
+            {   // the spike strips (with the texture; "spk8" at low detail)
+                scene.spikeLayer = layers;
+                scene.spikeUv[0] = float(std::min<uint32_t>(tex->Width(), maxW)) / float(maxW);
+                scene.spikeUv[1] = float(std::min<uint32_t>(tex->Height(), maxH)) / float(maxH);
+                sprites.push_back({layers++, tex});
+            }
         scene.texWidth = maxW; scene.texHeight = maxH; scene.texLayers = layers;
         scene.texels.assign(size_t(maxW) * maxH * 4 * layers, 255);
         /* the FRD texture blocks sometimes disagree with the FSH about the size (7x7 against 8x8): the pixel data has the FSH size */

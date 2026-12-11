@@ -40,6 +40,11 @@ public:
     struct Shadow { glm::vec3 centre, right, forward, normal; float halfX, halfZ, alpha; };
     static constexpr int kShadows = 16;
     void setShadows(const std::vector<Shadow>& shadows) { m_shadows = shadows; if (m_shadows.size() > size_t(kShadows)) m_shadows.resize(kShadows); m_dirty = true; }
+    /* NFS4 police spike strips: an upright quad (corners: top A, top B, B, A) with the spike sprite repeated `repeat`
+       times from A to B; drawn like the shadows. Each spike is its own quad (the sprite sits in a padded texture layer) */
+    struct Strip { glm::vec3 corner[4]; float repeat; };
+    static constexpr int kSpikes = 160;
+    void setSpikeStrips(const std::vector<Strip>& strips) { m_strips = strips; m_dirty = true; }
     /* advances to `dt` seconds later (64 Hz steps like the original) */
     void step(float dt);
     /* writes the quads facing the camera and uploads them */
@@ -71,6 +76,9 @@ private:
     float m_uvMax[2][kParticleTypes][2] = {};
     std::vector<std::array<uint8_t, 0x80>> m_types;
     std::vector<Shadow> m_shadows;
+    std::vector<Strip> m_strips;
+    uint32_t m_spikeLayer = 0;
+    float m_spikeUv[2] = {};
     uint32_t m_shadowLayer = 0;
     float m_shadowUv[2] = {};   // the type records in NFS III's layout; empty: NFS III's from nfs3.exe
     struct TypeView { const uint8_t* b; float f(int o) const; int32_t i(int o) const; uint8_t u8(int o) const { return b[o]; } };

@@ -431,6 +431,41 @@ void Nfs3Vehicle::applyDamage(const glm::vec3& originG)
         std::printf("DAMAGE %d k %.2f at %.2f %.2f %.2f n %.2f %.2f %.2f | %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f body %.3f engine %.3f\n", m_ticks, double(h.strength), double(p.x), double(p.y), double(p.z), double(n.x), double(n.y), double(n.z),
             double(m_damage[0]), double(m_damage[1]), double(m_damage[2]), double(m_damage[3]), double(m_damage[4]), double(m_damage[5]), double(m_damage[6]), double(m_damage[7]), double(m_damage[8]), double(m_damage[9]));
     m_params.bodyDamage = m_damage[8];
+    for (int i = 0; i < 4; ++i) m_params.wheelDamage[i] = m_damage[size_t(4 + i)];
+}
+
+void Nfs3Vehicle::setFlatTyres(uint32_t bits, int ticks)
+{
+    const uint32_t fresh = bits & ~m_flat;
+    m_flat = bits & 0xf;
+    m_flatTicks = ticks;
+    if (!fresh || !m_damageOn) return;
+    for (int w = 0; w < 4; ++w)
+        if (fresh & (1u << w)) m_damage[size_t(4 + w)] = std::max(m_damage[size_t(4 + w)], 0.8f);
+    for (int i = 0; i < 4; ++i) m_params.wheelDamage[i] = m_damage[size_t(4 + i)];
+}
+
+/* the flat tyres' effects of one tick: (upright > 0.9, on the ground, the first 3 ticks: type 0xd at each flat wheel, the
+   puncture sound on tick 1) and per flat wheel (upright >= 0.9, on the ground): speed > 5 smoke (6), > 20 type 9, > 10 the
+   spark shower at speed / 2 from the wheel and the rim's sound (kind 5 id 0x14) */
+void Nfs3Vehicle::flatTyreTick()
+{
+    if (!m_flat || m_airCounter != 0) return;
+    const float up = m_havePlane ? physics::dotX(m_planeNormal, m_axes + 3) : 1.f;   // car+0x80
+    const float speed = glm::length(glm::vec3(m_state.velocity[0], m_state.velocity[1], m_state.velocity[2]));   // car+0x19c
+    if (up > 0.9f && m_flatTicks < 3)
+    {
+        if (m_flatTicks == 1) m_flatSound.pop = true;
+        for (int w = 0; w < 4; ++w) if ((m_flat & (1u << w)) && m_emits.size() < 256) m_emits.push_back({w, 0xd, m_ticks, m_speedB8});
+    }
+    if (!(up >= 0.9f)) return;
+    for (int w = 0; w < 4; ++w)
+    {
+        if (!(m_flat & (1u << w)) || m_emits.size() >= 250) continue;
+        if (speed > 5.f) m_emits.push_back({w, 6, m_ticks, m_speedB8});
+        if (speed > 20.f) m_emits.push_back({w, 9, m_ticks, m_speedB8});
+        if (speed > 10.f) { m_emits.push_back({w, -1, m_ticks, speed * 0.5f}); ++m_flatSound.scrape; }   // type -1: the spark shower, speed = its strength
+    }
 }
 
 void Nfs3Vehicle::carContacts(glm::vec3& originG)
@@ -1327,6 +1362,7 @@ void Nfs3Vehicle::step(float dt, const VehicleInput& input)
     {
         tick(input);
         tyreSoundTick();
+        flatTyreTick();
         m_accumulator -= kDt;
     }
     updateRenderState();

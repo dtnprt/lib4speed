@@ -52,6 +52,8 @@ struct SoundParams {
     float engineDamage = 0.f;   // NFS4: car+0x57c, 0..1 (above 0.5 the engine stutters and backfires); 0 with the damage option off
     bool horn = false;          // NFS4: the driver's horn (car+0x456 of the own car)
     bool covered = false;       // NFS4: a covered road under the car (polygon flag 0x20 or the slice side kind 2), the wind + 30
+    bool puncture = false;      // NFS4: the own car's tyres were just punctured (sound kind 6 id 0x16: sample 0x12)
+    int rimScrape = 0;          // NFS4: ticks a flat tyre's rim scraped (kind 5 id 0x14, strength 0)
     uint32_t impactKind = 0;    // NFS4: the original's hit type of `impact` (0x3xxxx road | kind, 0x4xxxx vroad wall | side kind, 0x5xxxx car, 0x6xxxx object)
     int slice = -1;             // NFS4: the own car's slice (car+0xf8) on the virtual road (bridge rumble)
     int track = -1;             // NFS4: the game's track number (3 Park, 6 Snowy: bridge rumble; 0x12 Empire: no bumps)
