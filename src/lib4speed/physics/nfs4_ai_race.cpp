@@ -825,8 +825,14 @@ void Nfs4AiRace::spikeTick(Car& c)
             s.i(0) = 0;
             r.b(0x5a9) |= 1;                   // punctured: the AI and the police react (402xxx)
             r.u(0xa0c) |= bits;
-            if (trace) std::printf("SPIKE hit car %d strip %u wheels 0x%x tick %d\n", r.i(0), i, bits, m_w.tick);
-            break;                             // (not ported)
+            if (r.u(0x5b4) != 0)
+            {   // the pursuit record goes to state 2 (the bust may follow) with the deadline tick + 0x280
+                Nfs4Rec p = rec(r.u(0x5b4));
+                p.i(0) = 2;
+                p.i(8) = m_w.tick + 0x280;
+            }
+            if (trace) std::printf("SPIKE hit car %d strip %u wheels 0x%x tick %d pursuit %s\n", r.i(0), i, bits, m_w.tick, r.u(0x5b4) ? "-> 2" : "none");
+            break;
         }
     }
     // without the puncture flag the tyres are whole again, else count the ticks since
