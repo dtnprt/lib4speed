@@ -3,14 +3,18 @@
  * Simulation like the original: a pool of 600 (a free one or the one closest to its end), creates one,
  * throws them from a wheel, moves them at 64 Hz (drag, gravity, swirl, spin, growth and colour fade every other tick).
  * Drawn as camera facing quads (half size = the particle's size in metres, additive for the types with flag 1, streaks
- * from the previous position for the types with the streak flag). Coordinates: the viewer's (y up). */
+ * from the previous position for the types with the streak flag). Coordinates: the viewer's (y up).
+ * NFS4 (nfs4.exe) is the same system: its 16 type records (table, 0x90 bytes) are NFS III's with one
+ * leading int (the type's own number) and 12 more bytes at the end, every field 4 bytes further on; setNfs4Types takes them. */
 #pragma once
 #include "backend.h"
 #include "scene.h"
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace lib4speed {
@@ -20,16 +24,24 @@ public:
     static constexpr int kPool = 600;
     /* reserves the vertex pool in the scene (before the upload) */
     void reserve(Scene& scene);
+    /* NFS4: the type table of nfs4.exe found in the game folder above DATA/TRACKS/<name>; false (NFS III types stay) without it */
+    bool setNfs4Types(const std::string& trackFolder);
     bool enabled() const { return m_enabled; }
     /* a wheel throws particles of `type` at `pos`; carVel = the car's velocity, right = the car's right axis,
        leftSide = wheel 0 or 3 (the side direction and the spin turn round), rear = wheel 2 or 3, speed = car+0xb8, tick = the car's 32 Hz tick */
     void emitWheel(int type, const glm::vec3& pos, const glm::vec3& carVel, const glm::vec3& right, bool leftSide, float speed, int tick, bool raining);
+    /* NFS4: one particle of `type` at `pos` (wall, object and car hits); the spin turns a random way. Type 10 not in the rain */
+    void emitAt(int type, const glm::vec3& pos, int tick, bool raining);
+    /* NFS4: the spark shower of a hit at `pos`: type 3, its count (fewer below 20 m/s), along the car's velocity and away
+       from the car's centre, inheriting the car's velocity +-3 m/s, a random scale 0.75..1 and the life cut by up to a half */
+    void emitSparks(const glm::vec3& pos, const glm::vec3& carPos, const glm::vec3& carVel, float speed, int tick);
     /* advances to `dt` seconds later (64 Hz steps like the original) */
     void step(float dt);
     /* writes the quads facing the camera and uploads them */
     void upload(Backend& backend, const glm::vec3& camPos, const glm::vec3& camRight, const glm::vec3& camUp, bool night);
     void clear();
     int detail = 0;   // 0 all, 1 half, 2 none
+    float pixelPerDistance = 0.f;   // the height of a screen pixel at 1 m (2 tan(fov / 2) / pixels); 0: no minimum width
 
 private:
     struct Particle {
@@ -50,8 +62,12 @@ private:
     float m_clock = 0.f;
     uint32_t m_ticks = 0;     // the 64 Hz counter
     uint32_t m_rng = 0x1234567u;
-    uint32_t m_layer[2][14] = {};   // texture layers of SPnn / SNnn (0 = none)
-    float m_uvMax[2][14][2] = {};
+    uint32_t m_layer[2][kParticleTypes] = {};   // texture layers of SPnn / SNnn (0 = none)
+    float m_uvMax[2][kParticleTypes][2] = {};
+    std::vector<std::array<uint8_t, 0x80>> m_types;   // the type records in NFS III's layout; empty: NFS III's from nfs3.exe
+    struct TypeView { const uint8_t* b; float f(int o) const; int32_t i(int o) const; uint8_t u8(int o) const { return b[o]; } };
+    TypeView typeOf(int t) const;
+    int typeCount() const { return m_types.empty() ? 14 : int(m_types.size()); }
 };
 
 } // namespace lib4speed

@@ -9,6 +9,8 @@
 
 namespace lib4speed {
 
+constexpr int kParticleTypes = 16;   // particle types: NFS III has 14 (0..13), NFS4 16 (0..15)
+
 struct Vertex {
     float pos[3];
     float uv[2];       // already scaled into the texture layer (u,v in 0..maxU/maxV)
@@ -112,8 +114,8 @@ struct Scene {
     std::vector<DrawRange> ranges;
     uint32_t texWidth = 0, texHeight = 0, texLayers = 0;
     std::vector<uint8_t> texels;        // texLayers * texHeight * texWidth * 4 (RGBA8), layer 0 is a white fallback
-    uint32_t particleLayer[2][14] = {};       // the particle sprites of sfx.fsh in the track array: [0] SPnn (day), [1] SNnn (night); 0 = missing
-    float particleUv[2][14][2] = {};          // their extent in the layer (u, v)
+    uint32_t particleLayer[2][kParticleTypes] = {};       // the particle sprites of sfx.fsh in the track array: [0] SPnn (day), [1] SNnn (night); 0 = missing
+    float particleUv[2][kParticleTypes][2] = {};          // their extent in the layer (u, v)
     std::vector<std::array<float, 16>> models;   // column-major model matrices (index 0 = identity)
     std::vector<CarInstance> cars;
     std::vector<RoadPointData> road;

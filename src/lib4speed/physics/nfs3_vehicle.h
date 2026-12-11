@@ -7,6 +7,7 @@
 #include "../ground.h"
 #include "../parity.h"
 #include "../road.h"
+#include "../nfs4_vroad.h"
 #include "../vehicle.h"
 #include "car_collision.h"
 #include "car_data.h"
@@ -47,7 +48,14 @@ public:
     void absorbCarBody(const physics::CarBody& b, bool tried, bool strong);
     void setWeather(int w) { m_weather = w; }
     int weather() const { return m_weather; }
-    glm::vec3 originGame() const { return m_originG; }   // car+0x98 in game coordinates
+    glm::vec3 originGame() const { return m_originG; }
+    /* NFS4: the track's virtual road; the car follows its slice (car+0xf8) for the covered road and the wall kinds of hits */
+    void setNfs4Vroad(const Nfs4Vroad* v) { m_vroad4 = v; m_slice4 = -1; }
+    int nfs4Slice() const { return m_slice4; }
+    /* NFS4 hit effects (car tick): every tick's strongest hit above 5, game coordinates. kind = the original's type:
+       0x3xxxx road contact | road kind, 0x4xxxx vroad wall | the slice's side kind, 0x5xxxx another car (sub 0: no class), 0x6xxxx object */
+    struct HitEffect { uint32_t kind; float strength; glm::vec3 point; int tick; };
+    std::vector<HitEffect> takeHitEffects() { std::vector<HitEffect> e; e.swap(m_hitEffects); return e; }   // car+0x98 in game coordinates
     bool roadCovered() const { return m_roadCovered; }   // NFS4: byte 8 of the record under the car has bit 0x20 (the wind + 30)
     int roadKind() const { return m_roadKind; }   // NFS4 car+0x1d8 (sounds: wind, bumps, impact ids) // the road condition: 0 dry, 1 wet (the original's when the race has weather)
     void parityTick(int steer, int thr, int brk, int btn = 0);
@@ -214,9 +222,12 @@ private:
     bool m_wasAirborne = false;
     float m_impact = 0.f;   // strongest wall hit speed since the last query (m/s)
     /* the strongest hit of this tick for the damage: impulse (car+0x1ac), contact point (car+0x1bc) and normal towards the car (car+0x1b0), game coordinates */
-    struct Hit { float strength = 0.f; glm::vec3 point{0.f}, normal{0.f}; };
+    struct Hit { float strength = 0.f; glm::vec3 point{0.f}, normal{0.f}; uint32_t kind = 0; };
     Hit m_hit;
-    void noteHit(float impulse, const glm::vec3& point, const glm::vec3& normal);
+    std::vector<HitEffect> m_hitEffects;
+    const Nfs4Vroad* m_vroad4 = nullptr;
+    int m_slice4 = -1;
+    void noteHit(float impulse, const glm::vec3& point, const glm::vec3& normal, uint32_t kind);
     void vroadHit(const glm::vec3& wallG, float speedIn);
     void applyDamage(const glm::vec3& originG);   // car_damage_update
     glm::vec3 m_deepest{0.f};   // the corner contactDeepest pushed last

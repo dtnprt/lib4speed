@@ -68,6 +68,14 @@ public:
         for (int k = 0; k < 64 && along((slice + 1) % n, pos, 0x18) >= 0.f; ++k) slice = (slice + 1) % n;
         for (int k = 0; k < 64 && along(slice, pos, 0x18) < 0.f; ++k) slice = (slice + n - 1) % n;
     }
+    /* the side kind of the slice towards `dir` (across >= 0 the right byte +0x51, else +0x50); 0 without a slice */
+    unsigned sideKind(int slice, const float dir[3]) const
+    {
+        if (slice < 0 || slice >= count()) return 0;
+        const float* r = f(slice, 0x24);
+        const float across = dir[0] * r[0] + dir[1] * r[1] + dir[2] * r[2];
+        return m_data[size_t(slice) * 0x54 + (across >= 0.f ? 0x51 : 0x50)];
+    }
     /* the side kind of the slice on the car's side (across > 0: byte +0x51, else +0x50) is 2 */
     bool coveredSide(int slice, const float pos[3]) const
     {

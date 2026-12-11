@@ -284,6 +284,7 @@ void Nfs3Vehicle::queryGround(physics::CarWorld& world)
         const int under = typeAt(origin);
         m_underType = under;
         if (m_ground) { const int k = m_ground->roadKind(origin.x, origin.z, origin.y, 0.9f + m_half[1]); m_roadKind = k >= 0 ? k & 0x1f : 1; m_roadCovered = k >= 0 && (k & 0x20) != 0; }
+        if (m_vroad4) m_vroad4->follow(m_slice4, &m_originG[0]);
         for (int i = 0; i < 4; ++i) world.wheelSurfaceGrip[size_t(i)] = physics::surfaceGrip(m_airCounter == 0 && m_wheelType[i] >= 0 ? m_wheelType[i] : under);
     }
     world.flag524 = m_cooldown;
@@ -298,10 +299,12 @@ void Nfs3Vehicle::queryGround(physics::CarWorld& world)
    stands for the impulse; the contact is the lower corner of the body box leading into the wall */
 void Nfs3Vehicle::vroadHit(const glm::vec3& wallG, float speedIn)
 {
-    if (!m_damageOn) return;
     const glm::vec3 R0(m_axes[0], m_axes[1], m_axes[2]), R1(m_axes[3], m_axes[4], m_axes[5]), R2(m_axes[6], m_axes[7], m_axes[8]);
     const float sx = glm::dot(R0, wallG) < 0.f ? -1.f : 1.f, sz = glm::dot(R2, wallG) < 0.f ? -1.f : 1.f;
-    noteHit(speedIn, m_originG + R0 * (sx * m_half[0]) - R1 * m_half[1] + R2 * (sz * m_half[2]), -wallG);
+    // kind 0x4xxxx with the side kind of the slice on the wall's side (across >= 0 the right byte +0x51, else +0x50; 0 or >= 8: 4)
+    uint32_t side = m_vroad4 ? m_vroad4->sideKind(m_slice4, &wallG[0]) : 4u;
+    if (side == 0 || side >= 8) side = 4;
+    noteHit(speedIn, m_originG + R0 * (sx * m_half[0]) - R1 * m_half[1] + R2 * (sz * m_half[2]), -wallG, 0x40000u | side);
 }
 
 void Nfs3Vehicle::collideWalls()
@@ -390,10 +393,10 @@ void Nfs3Vehicle::absorbCarBody(const physics::CarBody& b, bool tried, bool stro
     if (strong) ++m_airCounter;
 }
 
-void Nfs3Vehicle::noteHit(float impulse, const glm::vec3& point, const glm::vec3& normal)
+void Nfs3Vehicle::noteHit(float impulse, const glm::vec3& point, const glm::vec3& normal, uint32_t kind)
 {
-    if (!m_damageOn || !(impulse > m_hit.strength)) return;
-    m_hit.strength = impulse; m_hit.point = point; m_hit.normal = normal;
+    if (!(impulse > m_hit.strength)) return;
+    m_hit.strength = impulse; m_hit.point = point; m_hit.normal = normal; m_hit.kind = kind;
 }
 
 /* car_damage_update (called from the car tick after the collisions): the hit strength k grows a part's damage d by k * c * 0.2 when k * c > d * 0.2, clamped to 0..1.
@@ -405,6 +408,7 @@ void Nfs3Vehicle::applyDamage(const glm::vec3& originG)
 {
     const Hit h = m_hit;
     m_hit = Hit{};
+    if (h.strength > 5.f && m_hitEffects.size() < 64) m_hitEffects.push_back({h.kind, h.strength, h.point, m_ticks});   // (after the damage)
     if (!m_damageOn || !(h.strength > 0.f)) return;
     auto grow = [&](int part, float c) {
         float& d = m_damage[size_t(part)];
@@ -441,10 +445,10 @@ void Nfs3Vehicle::carContacts(glm::vec3& originG)
         originG = a.pos;
         for (int k = 0; k < 3; ++k) { m_state.velocity[k] = a.vel[k]; m_state.angularVelocity[k] = a.angVel[k]; }
         if (r.a.tried) { m_lastImpulse = a.impulse; m_impact = std::max(m_impact, std::fabs(a.impulse)); }
-        if (r.a.hit) { m_lastHitCar = e; noteHit(std::fabs(a.impulse), r.contact.point, r.contact.normal); }
+        if (r.a.hit) { m_lastHitCar = e; noteHit(std::fabs(a.impulse), r.contact.point, r.contact.normal, 0x50000u); }
         if (r.a.strong) ++m_airCounter;
         e->absorbCarBody(b, r.b.tried, r.b.strong);
-        if (r.b.hit) { e->m_lastHitCar = this; e->noteHit(std::fabs(b.impulse), r.contact.point, r.contact.normal); }
+        if (r.b.hit) { e->m_lastHitCar = this; e->noteHit(std::fabs(b.impulse), r.contact.point, r.contact.normal, 0x50000u); }
     }
     for (physics::CarBody other : m_carContacts)
     {
@@ -462,7 +466,7 @@ void Nfs3Vehicle::carContacts(glm::vec3& originG)
         originG = self.pos;
         for (int k = 0; k < 3; ++k) { m_state.velocity[k] = self.vel[k]; m_state.angularVelocity[k] = self.angVel[k]; }
         if (r.b.tried) { m_lastImpulse = self.impulse; m_impact = std::max(m_impact, std::fabs(self.impulse)); }
-        if (r.b.hit) noteHit(std::fabs(self.impulse), r.contact.point, r.contact.normal);
+        if (r.b.hit) noteHit(std::fabs(self.impulse), r.contact.point, r.contact.normal, 0x50000u);
         if (r.b.strong) ++m_airCounter;
     }
     m_carContacts.clear();
@@ -532,7 +536,7 @@ void Nfs3Vehicle::objectContact(glm::vec3& originG)
         float impulse = 0.f;
         const bool hit = contactDeepest(originG, vel, n, point, 0.f, impulse);
         for (int k = 0; k < 3; ++k) m_state.velocity[k] = vel[k];
-        if (hit) { m_impact = std::max(m_impact, 0.5f * std::fabs(impulse)); m_lastImpulse = impulse; noteHit(0.5f * std::fabs(impulse), m_deepest, n); }   // car_damage_update scales object hits (0x6xxxx) by 0.5
+        if (hit) { m_impact = std::max(m_impact, 0.5f * std::fabs(impulse)); m_lastImpulse = impulse; noteHit(0.5f * std::fabs(impulse), m_deepest, n, 0x60000u); }   // car_damage_update scales object hits (0x6xxxx) by 0.5
         if (hit && !m_human && m_hitReaction) m_hitReaction(0, impulse, nullptr, nullptr);   // computer cars (flag 2) back up when slow
         if (std::getenv("L4S_WALL_TRACE")) std::printf("OBJHIT %d object %d type %d radius %.2f at %.2f %.2f %.2f impulse %.3f\n", m_ticks, o.id, int(o.type), double(o.radius), double(o.pos.x), double(o.pos.y), double(o.pos.z), double(impulse));
     }
@@ -585,7 +589,7 @@ bool Nfs3Vehicle::wallContact(glm::vec3& originG)
             for (int k = 0; k < 3; ++k) { m_state.velocity[k] = body.vel[k]; m_state.angularVelocity[k] = body.angVel[k]; }
             m_impact = std::max(m_impact, std::fabs(body.impulse));
             m_lastImpulse = body.impulse;
-            noteHit(std::fabs(body.impulse), world, wall.normal);   // kind 0x3xxxx, contact corner car+0x1bc, wall normal car+0x1b0
+            noteHit(std::fabs(body.impulse), world, wall.normal, 0x30000u | uint32_t(m_roadKind));   // kind 0x3xxxx, contact corner car+0x1bc, wall normal car+0x1b0
             if (!m_human && m_hitReaction) m_hitReaction(1, body.impulse, nullptr, &wall.normal.x);   // computer cars back up from a wall ahead
             return true;
         }

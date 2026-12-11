@@ -2,6 +2,9 @@
 #include "physics/original_data.h"
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -11,19 +14,58 @@ namespace lib4speed {
 
 namespace {
 
-/* a field of a particle type record */
-struct TypeView {
-    const uint8_t* b;
-    float f(int o) const { float v; std::memcpy(&v, b + o, 4); return v; }
-    int32_t i(int o) const { int32_t v; std::memcpy(&v, b + o, 4); return v; }
-    uint8_t u8(int o) const { return b[o]; }
-};
-TypeView typeOf(int t) { return {physics::originalData().particleTypes[std::min(std::max(t, 0), 13)]}; }
 
 constexpr uint32_t kParticleFlag = 0x0200u;   // vertex flag: a particle quad (textured, vertex colour with alpha)
 constexpr uint32_t kAdditiveFlag = 0x8000u;
 
 } // namespace
+
+float Particles::TypeView::f(int o) const { float v; std::memcpy(&v, b + o, 4); return v; }
+int32_t Particles::TypeView::i(int o) const { int32_t v; std::memcpy(&v, b + o, 4); return v; }
+
+Particles::TypeView Particles::typeOf(int t) const
+{
+    if (m_types.empty()) return {physics::originalData().particleTypes[std::min(std::max(t, 0), 13)]};
+    return {m_types[size_t(std::min(std::max(t, 0), int(m_types.size()) - 1))].data()};
+}
+
+bool Particles::setNfs4Types(const std::string& trackFolder)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path game = fs::canonical(fs::path(trackFolder), ec).parent_path().parent_path().parent_path();
+    fs::path exe;
+    for (const auto& e : fs::directory_iterator(game, ec))
+    {
+        std::string n = e.path().filename().string();
+        for (char& ch : n) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+        if (n == "nfs4.exe") exe = e.path();
+    }
+    if (exe.empty()) return false;
+    std::ifstream f(exe, std::ios::binary);
+    std::vector<uint8_t> img((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (img.size() < 0x400) return false;
+    uint32_t pe; std::memcpy(&pe, img.data() + 0x3c, 4);
+    if (size_t(pe) + 0x200 > img.size() || std::memcmp(img.data() + pe, "PE\0\0", 4) != 0) return false;
+    uint16_t sections, optSize; std::memcpy(&sections, img.data() + pe + 6, 2); std::memcpy(&optSize, img.data() + pe + 20, 2);
+    uint32_t imageBase; std::memcpy(&imageBase, img.data() + pe + 24 + 28, 4);
+    auto at = [&](uint32_t address, size_t bytes) -> const uint8_t* {
+        for (uint16_t s = 0; s < sections; ++s)
+        {
+            const uint8_t* hd = img.data() + pe + 24 + optSize + 40 * s;
+            uint32_t va, rawSize, raw; std::memcpy(&va, hd + 12, 4); std::memcpy(&rawSize, hd + 16, 4); std::memcpy(&raw, hd + 20, 4);
+            va += imageBase;
+            if (raw != 0 && address >= va && address + bytes <= va + rawSize && raw + (address - va) + bytes <= img.size()) return img.data() + raw + (address - va);
+        }
+        return nullptr;
+    };
+    const uint8_t* names = at(0x598e15, 14);   // the track names: the nfs4.exe these addresses were taken from
+    const uint8_t* table = at(0x5bf310, size_t(kParticleTypes) * 0x90);
+    if (!names || std::memcmp(names, "Hills\0Germany", 14) != 0 || !table) return false;
+    m_types.assign(size_t(kParticleTypes), {});
+    for (int t = 0; t < kParticleTypes; ++t) std::memcpy(m_types[size_t(t)].data(), table + 0x90 * size_t(t) + 4, 0x80);
+    return true;
+}
 
 float Particles::random()
 {
@@ -34,7 +76,7 @@ float Particles::random()
 void Particles::reserve(Scene& scene)
 {
     m_enabled = false;
-    for (int t = 0; t < 14; ++t) if (typeOf(t).i(4) > 0) m_enabled = true;   // without the game's table there is nothing to throw
+    for (int t = 0; t < typeCount(); ++t) if (typeOf(t).i(4) > 0) m_enabled = true;   // without the game's table there is nothing to throw
     std::memcpy(m_layer, scene.particleLayer, sizeof(m_layer));
     std::memcpy(m_uvMax, scene.particleUv, sizeof(m_uvMax));
     m_first = uint32_t(scene.vertices.size());
@@ -101,7 +143,7 @@ Particles::Particle* Particles::spawn(int type, const glm::vec3& pos, float scal
 void Particles::emitWheel(int type, const glm::vec3& pos, const glm::vec3& carVel, const glm::vec3& right, bool leftSide, float speed, int tick, bool raining)
 {
 
-    if (!m_enabled || type <= 0 || type > 13) return;
+    if (!m_enabled || type <= 0 || type >= typeCount()) return;
     if (type == 10 && raining) return;
     const TypeView T = typeOf(type);
     float scale = 1.f;
@@ -113,6 +155,39 @@ void Particles::emitWheel(int type, const glm::vec3& pos, const glm::vec3& carVe
     for (int n = 0; n < T.i(0); ++n)
         if (Particle* p = spawn(type, pos, scale, dir, side, carVel * 0.5f, tick))
             p->spin *= sign;
+}
+
+void Particles::emitAt(int type, const glm::vec3& pos, int tick, bool raining)
+{
+    // scale 1, no direction, no car velocity: only the type's upward speed moves it
+    if (!m_enabled || type <= 0 || type >= typeCount()) return;
+    if (type == 10 && raining) return;   // & 1
+    const float sign = (random() < 0.5f) ? 1.f : -1.f;   // rand & 1
+    if (Particle* p = spawn(type, pos, 1.f, glm::vec3(0.f), glm::vec3(0.f), glm::vec3(0.f), tick)) p->spin *= sign;
+}
+
+void Particles::emitSparks(const glm::vec3& pos, const glm::vec3& carPos, const glm::vec3& carVel, float speed, int tick)
+{
+
+    constexpr int kSparks = 3;
+    if (!m_enabled || kSparks >= typeCount()) return;
+    const TypeView T = typeOf(kSparks);
+    int count = T.i(0);
+    if (speed < 20.f) count = int(std::lrint(float(count) * speed / 20.f));
+    const float vl = glm::length(carVel);
+    const glm::vec3 dir = vl > 0.f ? carVel / vl : glm::vec3(0.f);
+    glm::vec3 away = pos - carPos;
+    if (glm::length(away) > 0.f) away = glm::normalize(away);
+    for (int n = 0; n < count; ++n)
+    {
+        // the car's velocity with +-3 m/s on every axis goes in as the inherited velocity (times the type's 0.5)
+        const glm::vec3 vel = carVel + glm::vec3(random() * 6.f - 3.f, random() * 6.f - 3.f, random() * 6.f - 3.f);
+        const float scale = random() * 0.25f + 0.75f;
+        Particle* p = spawn(kSparks, pos, scale, dir, away, vel, tick);
+        if (!p) continue;
+        m_rng = m_rng * 1664525u + 1013904223u;
+        p->life -= int((m_rng >> 8) % uint32_t(std::max(1, p->life / 2)));   // rand % (life / 2)
+    }
 }
 
 void Particles::step(float dt)
@@ -192,7 +267,9 @@ void Particles::upload(Backend& backend, const glm::vec3& camPos, const glm::vec
         {   // a streak from where it was a tick before (sparks)
             const glm::vec3 d = p.pos - p.prev;
             glm::vec3 w = glm::cross(d, p.pos - camPos);
-            w = glm::length(w) > 1e-6f ? glm::normalize(w) * p.size : camUp * p.size;
+            // NFS4 draws streaks on the screen with a half width of 0.5..1 pixel: at least half a pixel here
+            const float half = std::max(p.size, 0.5f * pixelPerDistance * glm::distance(p.pos, camPos));
+            w = glm::length(w) > 1e-6f ? glm::normalize(w) * half : camUp * half;
             const glm::vec3 tail = p.pos - d * 3.f;
             c[0] = tail - w; c[1] = tail + w; c[2] = p.pos + w; c[3] = p.pos - w;
         }

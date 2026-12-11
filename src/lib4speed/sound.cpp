@@ -502,7 +502,8 @@ void SoundEngine::set(const SoundParams& p, float dt)
            plain road's wall; road kinds not ported); for the one-shot channel: strength * 127 / 0xa0000 (max 127) picks the
            sample, the volume is the distance term only, pitch 64, channel 0x1f (a new hit replaces the old one); level
            95 * effects volume * v >> 14 */
-        const int fixed = int(std::min(double(p.impact) * 0.25 * 65536.0, 2.0e9));
+        const uint32_t hitType = p.impactKind >> 16;
+        const int fixed = int(std::min(double(p.impact) * (hitType == 5 ? 0.5 : 0.25) * 65536.0, 2.0e9));   // cars twice as loud
         const int strength = std::min(int(int64_t(fixed) * 127 / 0xa0000), 127);
         const int dist = p.interior ? 0 : int(std::max(0.f, p.listenerDist));
         constexpr int range = 0x15f9;
@@ -511,9 +512,14 @@ void SoundEngine::set(const SoundParams& p, float dt)
         static const uint8_t ids[3][24] = {{1, 1, 7, 17, 1, 7, 3, 1, 16, 16, 1, 1, 1, 7, 0, 16, 1, 1, 1, 1, 1, 1, 1, 1},
                                            {1, 3, 7, 7, 3, 7, 3, 3, 16, 16, 3, 3, 3, 7, 0, 16, 3, 3, 3, 3, 3, 3, 3, 3},
                                            {1, 3, 7, 7, 3, 7, 3, 3, 16, 16, 3, 3, 3, 7, 0, 16, 3, 3, 3, 3, 3, 3, 3, 3}};
-        const int id = p.roadKind >= 0 && p.roadKind < 24 ? ids[std::min(std::max(p.weatherSet, 0), 2)][p.roadKind] : 1;
+        /* the id by the hit type: vroad walls [side kind] (8, 8, 8, 0x12, 8, 0x13, 0x12, 0x12), cars 5 (the other car's class 0;
+           0xa / 0xa / 9 for the classes 1..3), road contacts and objects the road kind's surface record (objects: their own sub) */
+        static const uint8_t wallIds[8] = {8, 8, 8, 0x12, 8, 0x13, 0x12, 0x12};
+        int id = p.roadKind >= 0 && p.roadKind < 24 ? ids[std::min(std::max(p.weatherSet, 0), 2)][p.roadKind] : 1;
+        if (hitType == 4) id = wallIds[p.impactKind & 7];
+        else if (hitType == 5) id = 5;
         const int smp = impactSample(strength, id);
-        if (std::getenv("L4S_SOUND_TRACE")) std::printf("IMPACT %.2f strength %d road kind %d id %d sample 0x%x vol %d\n", double(p.impact), strength, p.roadKind, id, smp, 95 * 127 * near >> 14);
+        if (std::getenv("L4S_SOUND_TRACE")) std::printf("IMPACT %.2f type 0x%x strength %d road kind %d id %d sample 0x%x vol %d\n", double(p.impact), p.impactKind, strength, p.roadKind, id, smp, 95 * 127 * near >> 14);
         playShot(smp, 64, 95 * 127 * near >> 14, 0.f, 0x1f);
     }
     // the engine voice, at the game's tick rate

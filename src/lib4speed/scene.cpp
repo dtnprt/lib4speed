@@ -206,23 +206,37 @@ bool loadScene(const std::string& trackDirectory, Scene& scene, std::string& err
         for (const auto& [id, t] : track.trackTextureAssets)
             { maxW = std::max(maxW, t.width); maxH = std::max(maxH, t.height); }
         /* lane textures (road markings) are not in the track QFS: they come from gamedata/render/pc/sfx.fsh, index = qfsIndex + 9 */
+        /* NFS4: the particle sprites are in DATA/GAMEART/SFX.FSH (SP01..SP15, SN01..SN15; loaded by name "%ssfx.fsh") */
         LibOpenNFS::Shared::FshArchive sfx;
-        const std::filesystem::path sfxPath = std::filesystem::path(trackDirectory) / ".." / ".." / "render" / "pc" / "sfx.fsh";
-        const bool haveSfx = std::filesystem::exists(sfxPath) && sfx.Load(sfxPath.string());
+        std::filesystem::path sfxPath = std::filesystem::path(trackDirectory) / ".." / ".." / "render" / "pc" / "sfx.fsh";
+        if (nfs4)
+        {
+            sfxPath.clear();
+            std::error_code ec;
+            // trackDirectory is the folder of lower case links (loadNfs4Scene): the real folder is where tr.frd points to
+            const std::filesystem::path real = std::filesystem::canonical(std::filesystem::path(trackDirectory) / "tr.frd", ec).parent_path();
+            for (const auto& e : std::filesystem::directory_iterator(real.parent_path().parent_path() / "GAMEART", ec))
+            {
+                std::string n = e.path().filename().string();
+                for (char& ch : n) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+                if (n == "sfx.fsh") sfxPath = e.path();
+            }
+        }
+        const bool haveSfx = !sfxPath.empty() && std::filesystem::exists(sfxPath) && sfx.Load(sfxPath.string());
         std::map<uint32_t, std::vector<uint8_t>> laneData;
         for (const auto& [id, t] : track.trackTextureAssets)
-            if (!t.HasPixelData() && haveSfx && id + 9 < sfx.TextureCount())
+            if (!nfs4 && !t.HasPixelData() && haveSfx && id + 9 < sfx.TextureCount())
                 laneData[id] = sfx.GetTexture(id + 9).ToRGBA();
         std::map<uint32_t, uint32_t> layerOf;
         uint32_t layers = 1;   // layer 0 = white
         for (const auto& [id, t] : track.trackTextureAssets)
             if (t.HasPixelData() || laneData.count(id))
                 { layerOf[id] = layers++; if (getenv("L4S_FSH_INFO")) fprintf(stderr, "layer %u = qfs %u (frd %ux%u)\n", layers - 1, id, t.width, t.height); }
-        /* the particle sprites (sfx.fsh SP01..SP13, at night SN01..SN13) get layers of their own */
+        /* the particle sprites (sfx.fsh SP01..SP13, at night SN01..SN13; NFS4 up to 15) get layers of their own */
         std::vector<std::pair<uint32_t, const LibOpenNFS::Shared::FshTexture*>> sprites;
         if (haveSfx)
             for (int night = 0; night < 2; ++night)
-                for (int t = 1; t < 14; ++t)
+                for (int t = 1; t < kParticleTypes; ++t)
                 {
                     char name[8];
                     std::snprintf(name, sizeof(name), night ? "SN%02d" : "SP%02d", t);
@@ -251,7 +265,7 @@ bool loadScene(const std::string& trackDirectory, Scene& scene, std::string& err
                 sw = trackFsh.GetTexture(id).Width();
                 sh = trackFsh.GetTexture(id).Height();
             }
-            else if (!t.HasPixelData() && haveSfx && id + 9 < sfx.TextureCount())
+            else if (!nfs4 && !t.HasPixelData() && haveSfx && id + 9 < sfx.TextureCount())
             {
                 sw = sfx.GetTexture(id + 9).Width();
                 sh = sfx.GetTexture(id + 9).Height();
