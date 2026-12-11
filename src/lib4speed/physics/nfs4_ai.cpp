@@ -1423,6 +1423,8 @@ static uint32_t hornAllocEvents(const Nfs4AiWorld& w, int count)   // count link
 void nfs4AiHonk(const Nfs4AiWorld& w, Nfs4Rec car, const char* pattern)
 {
     if (!pattern || !w.hornFree) return;
+    static const bool trace = std::getenv("L4S_HONK_TRACE") != nullptr;   // L4S_HONK_TRACE: every honk of a computer car (pattern, tick)
+    if (trace) std::printf("HONK car %d pattern %s tick %d\n", car.i(0), pattern, w.tick);
     int32_t t = w.tick;
     uint32_t prev = 0;
     bool free = true;

@@ -73,7 +73,7 @@ public:
        careng.ltb, on it); false = not there */
     bool loadNfs4Car(const std::string& carDir);
     /* NFS4: ocareng.bnk of a car folder (CAR.VIV), the sound of that car as an opponent; the index for SoundParams::OtherCar::bank,
-       -1 = not there. A folder is loaded once. */
+       without one GENOCAR.BNK (-1 if that is missing too). A folder is loaded once. */
     int loadOpponentBank(const std::string& carDir);
     /* NFS4: the siren bank (DATA/AUDIO/SFX/SIREN.BNK; samples 0 wail and 1 yelp) */
     bool loadSiren(const std::string& bankPath);
@@ -135,6 +135,7 @@ private:
     std::atomic<float> m_oppPan[kOppVoices] = {};
     struct OppVoice { int bank = -1, sample = -1; double pos = 0.0; };
     OppVoice m_oppVoice[kOppVoices];
+    int m_genocarBank = -1;   // NFS4: DATA/AUDIO/SFX/GENOCAR.BNK in m_oppBanks, the bank of cars without ocareng.bnk (traffic)
     int m_genBank = -1;   // NFS4: DATA/AUDIO/SFX/GEN.BNK in m_oppBanks (bank slot 2 of the original: wind, police, horns 0xa / 0xb)
     bool m_nfs4 = false;  // NFS4 levels for the tyre channels
     std::atomic<int> m_windVol{0};   // NFS4: the wind (GEN.BNK sample 0, -> voice)

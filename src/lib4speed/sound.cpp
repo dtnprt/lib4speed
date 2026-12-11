@@ -117,19 +117,24 @@ bool SoundEngine::loadNfs4Car(const std::string& carDir)
         if (!found) SDL_Log("sound: nfs4.exe not found or not recognised in %s, plain fade curve", game.string().c_str());
         // the general effects, bank slot 2 of the original ("Gen"): DATA/AUDIO/SFX/GEN.BNK, names in any case. Sample 0 the
         // wind, 1 the police cars' rolling noise, 0xa / 0xb police horns, 0x12 the rev limiter, 0x29..0x2f the tyres as in NFS3
-        std::filesystem::path at = game;
-        for (const char* part : {"data", "audio", "sfx", "gen.bnk"})
+        auto sfxFile = [&](const char* name)
         {
-            std::filesystem::path next;
-            for (const auto& e : std::filesystem::directory_iterator(at, ec))
+            std::filesystem::path at = game;
+            for (const char* part : {"data", "audio", "sfx", name})
             {
-                std::string n = e.path().filename().string();
-                for (char& c : n) c = char(std::tolower(static_cast<unsigned char>(c)));
-                if (n == part) { next = e.path(); break; }
+                std::filesystem::path next;
+                for (const auto& e : std::filesystem::directory_iterator(at, ec))
+                {
+                    std::string n = e.path().filename().string();
+                    for (char& c : n) c = char(std::tolower(static_cast<unsigned char>(c)));
+                    if (n == part) { next = e.path(); break; }
+                }
+                at = next;
+                if (at.empty()) break;
             }
-            at = next;
-            if (at.empty()) break;
-        }
+            return at;
+        };
+        const std::filesystem::path at = sfxFile("gen.bnk");
         auto gen = std::make_shared<SoundBank>();
         std::ifstream gf(at, std::ios::binary);
         const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(gf)), {});
@@ -143,6 +148,21 @@ bool SoundEngine::loadNfs4Car(const std::string& carDir)
             if (m_stream) SDL_UnlockAudioStream(m_stream);
         }
         else SDL_Log("sound: no DATA/AUDIO/SFX/GEN.BNK in %s: no wind, synthesised tyres", game.string().c_str());
+        /* a car whose CAR.VIV has no ocareng.bnk (the traffic) gets DATA/AUDIO/SFX/GENOCAR.BNK as its bank: sample 0 the
+           engine, 3 the horn */
+        const std::filesystem::path oat = sfxFile("genocar.bnk");
+        auto genocar = std::make_shared<SoundBank>();
+        std::ifstream of(oat, std::ios::binary);
+        const std::vector<uint8_t> obytes((std::istreambuf_iterator<char>(of)), {});
+        if (!oat.empty() && genocar->load(obytes) && genocar->sounds.size() > 3 && !genocar->sounds[0].zones.empty())
+        {
+            if (m_stream) SDL_LockAudioStream(m_stream);
+            m_oppBankDirs.push_back(oat.string());
+            m_oppBanks.push_back(genocar);
+            m_genocarBank = int(m_oppBanks.size()) - 1;
+            if (m_stream) SDL_UnlockAudioStream(m_stream);
+        }
+        else SDL_Log("sound: no DATA/AUDIO/SFX/GENOCAR.BNK in %s: traffic is silent", game.string().c_str());
     }
     if (m_stream) SDL_LockAudioStream(m_stream);
     m_n4Bank = bank;
@@ -332,7 +352,7 @@ int SoundEngine::impactSample(int strength, int id)
 int SoundEngine::loadOpponentBank(const std::string& carDir)
 {
     for (size_t i = 0; i < m_oppBankDirs.size(); ++i)
-        if (m_oppBankDirs[i] == carDir) return m_oppBanks[i] ? int(i) : -1;
+        if (m_oppBankDirs[i] == carDir) return m_oppBanks[i] ? int(i) : m_genocarBank;
     auto bank = std::make_shared<SoundBank>();
     // the opponents' bank is ocareng.bnk of the car folder (careng.bnk is the player's, scareng.bnk the split screen one)
     if (!bank->load(readFromViv(carDir + "/CAR.VIV", "ocareng.bnk")) || bank->sounds.empty() || bank->sounds[0].zones.empty()) bank.reset();
@@ -340,7 +360,7 @@ int SoundEngine::loadOpponentBank(const std::string& carDir)
     m_oppBankDirs.push_back(carDir);
     m_oppBanks.push_back(bank);
     if (m_stream) SDL_UnlockAudioStream(m_stream);
-    return bank ? int(m_oppBanks.size()) - 1 : -1;
+    return bank ? int(m_oppBanks.size()) - 1 : m_genocarBank;   // without ocareng.bnk GENOCAR.BNK
 }
 
 /* one tick of the other cars' engines. The 4 nearest cars within 75 m get a slot (rec+0xc); per slot the pitch:
